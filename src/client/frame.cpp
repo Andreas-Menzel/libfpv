@@ -16,7 +16,10 @@ void updatePresentation(const fpv_frame &f, Vec3 dronePos, Vec3 droneVel, bool b
 static_assert(FPV_CHANNEL_COUNT == kChannelCount, "fpv_frame.channels matches the input channels");
 
 constexpr float kWallThickness = 0.5f;   // m: hits closer than this after one are the same wall
-constexpr float kEchoRange = 40.0f;      // m: surfaces farther away make no echo worth hearing
+constexpr float kEchoRange = 40.0f;      // m: the slap echo and the room around the ear
+constexpr float kFarEchoRange = 400.0f;  // m: rock faces and buildings this far from the pilot still echo
+constexpr float kFarEchoElevation = 0.35f;  // rad (20 deg): the second ring of far probes, up a slope
+constexpr float kFarReflection = 0.6f;   // amplitude a rock face or facade sends back (rough, not a mirror)
 constexpr float kRadioJitter = 0.05f;    // of the -1..1 range: a pot's or switch's noise
 constexpr double kRadioActiveSeconds = 3.0;
 
@@ -331,8 +334,10 @@ static void refreshVideoProbe(const FlightSnapshot &s) {
 }
 
 // A ray against the drone's own collision world (static surfaces, objects)
-// and the game's raycast, whichever is nearer. Host thread.
-static bool worldRay(double simTime, Vec3 o, Vec3 d, float maxDist, float &t, Vec3 &n) {
+// and the game's raycast, whichever is nearer. Host thread. `alsoSkip`:
+// material flags to look through as well (kMatTransparentToSound for the
+// hearing probes); the game's hits on such materials are passed through too.
+static bool worldRay(double simTime, Vec3 o, Vec3 d, float maxDist, float &t, Vec3 &n, uint32_t alsoSkip = 0) {
     Lib &L = lib();
     const CoordConverter &cv = L.conv;
     bool any = false;
@@ -342,7 +347,7 @@ static bool worldRay(double simTime, Vec3 o, Vec3 d, float maxDist, float &t, Ve
         uint32_t obj;
         float wt;
         Vec3 wn;
-        if (L.world.raycast(o, d, maxDist, simTime, wt, wn, mat, obj)) {
+        if (L.world.raycast(o, d, maxDist, simTime, wt, wn, mat, obj, false, alsoSkip)) {
             any = true;
             t = wt;
             n = wn;
@@ -350,18 +355,29 @@ static bool worldRay(double simTime, Vec3 o, Vec3 d, float maxDist, float &t, Ve
         }
     }
     if (L.hasHostRaycast()) {
-        float oh[3], dh[3];
-        put3(oh, cv.posToHost(o));
-        put3(dh, cv.dirToHost(d));
-        fpv_raycast_hit_ex hx;
-        const fpv_raycast_hit &hit = hx.hit;
-        if (L.hostRay(oh, dh, cv.lenToHost(maxDist), hx)) {
-            float ht = cv.lenToInternal(hit.distance);
-            if (ht >= 0 && ht <= maxDist) {
-                any = true;
-                t = ht;
-                n = normalize(cv.dirToInternal({hit.normal[0], hit.normal[1], hit.normal[2]}), -d);
+        float skipped = 0;  // the game's ray, restarted past hits to look through
+        for (int pass = 0; pass < 4 && skipped < maxDist; pass++) {
+            float oh[3], dh[3];
+            put3(oh, cv.posToHost(o + d * skipped));
+            put3(dh, cv.dirToHost(d));
+            fpv_raycast_hit_ex hx;
+            const fpv_raycast_hit &hit = hx.hit;
+            if (!L.hostRay(oh, dh, cv.lenToHost(maxDist - skipped), hx)) break;
+            float ht = skipped + cv.lenToInternal(hit.distance);
+            if (ht < skipped || ht > maxDist) break;
+            uint32_t flags = 0;
+            if (alsoSkip) {
+                std::lock_guard<std::mutex> lock(L.world.mutex());
+                flags = L.world.material(hit.material).flags;
             }
+            if (flags & alsoSkip) {
+                skipped = ht + 0.01f;
+                continue;
+            }
+            any = true;
+            t = ht;
+            n = normalize(cv.dirToInternal({hit.normal[0], hit.normal[1], hit.normal[2]}), -d);
+            break;
         }
     }
     return any;
@@ -389,18 +405,23 @@ Vec3 earPosition() {
 }
 
 // For the sound heard from the pilot (or onboard, for the room around the
-// drone): the walls between the ear and the drone, and the surfaces around
-// the ear that echo. 10 times a second, smoothed.
+// drone): the walls between the ear and the drone, the surfaces around the
+// ear that echo, and, heard from the pilot, the strongest far reflector (a
+// rock face, a hillside, a facade up to 400 m away). 10 times a second,
+// smoothed. Materials transparent to sound (foliage, nets) are looked
+// through. See docs/DECISIONS.md "Hearing the drone from the pilot".
 static void refreshHearing(const FlightSnapshot &s, Vec3 dronePos, bool fromPilot, float frameDt) {
     Lib &L = lib();
     Lib::HearingProbe &h = L.hearingProbe;
     if (!s.active || !audioPulled()) {  // no sound pulled yet: no rays
         h.valid = false;
+        h.farEchoDir = -1;
         return;
     }
     h.timer -= frameDt;
     if (h.valid && h.timer > 0) return;
     h.timer = 0.1f;
+    constexpr uint32_t kSound = kMatTransparentToSound;
     float t;
     Vec3 n;
     // walls: hits along the line, both faces of a thin wall counted once
@@ -413,27 +434,69 @@ static void refreshHearing(const FlightSnapshot &s, Vec3 dronePos, bool fromPilo
         float from = 0;
         while (walls < 4) {
             float left = dist - 0.3f - from;
-            if (left <= 0 || !worldRay(s.simTime, ear + dir * from, dir, left, t, n)) break;
+            if (left <= 0 || !worldRay(s.simTime, ear + dir * from, dir, left, t, n, kSound)) break;
             walls++;
             from += t + kWallThickness;
         }
     }
-    // the surroundings of whichever ear is heard: six directions around and up
+    // the surroundings of whichever ear is heard: six directions around and
+    // up; heard from the pilot, the six reach far and six more look up a
+    // slope, for the far echo
     Vec3 at = fromPilot ? ear : dronePos;
     int around = 0;
     float hitSum = 0, allSum = 0;
-    for (int i = 0; i < 6; i++) {
-        float a = i * kPi / 3;
-        Vec3 dir{std::sin(a), 0, std::cos(a)};
-        if (worldRay(s.simTime, at, dir, kEchoRange, t, n)) {
-            around++;
-            hitSum += t;
-            allSum += t;
-        } else {
-            allSum += kEchoRange;
+    float farPath = 0, farStrength = 0, farScore = 0, keptScore = 0, keptPath = 0, keptStrength = 0;
+    int farDir = -1;
+    for (int i = 0; i < (fromPilot ? 12 : 6); i++) {
+        float a = (i % 6) * kPi / 3 + (i < 6 ? 0.0f : kPi / 6);
+        float el = i < 6 ? 0.0f : kFarEchoElevation;
+        Vec3 dir{std::sin(a) * std::cos(el), std::sin(el), std::cos(a) * std::cos(el)};
+        bool hit = worldRay(s.simTime, at, dir, fromPilot ? kFarEchoRange : kEchoRange, t, n, kSound);
+        if (i < 6) {
+            if (hit && t <= kEchoRange) {
+                around++;
+                hitSum += t;
+                allSum += t;
+            } else {
+                allSum += kEchoRange;
+            }
+        }
+        if (!fromPilot || !hit || t <= kEchoRange) continue;
+        // a far reflector: it echoes as squarely as it faces the ear, and
+        // only if the drone can see it too
+        Vec3 p = at + dir * t;
+        float facing = std::clamp(-dot(n, dir), 0.0f, 1.0f);
+        if (facing < 0.2f) continue;  // grazing ground sends the sound on, not back
+        Vec3 q = p + n * 0.25f;
+        Vec3 toDrone = dronePos - q;
+        float back = length(toDrone);
+        if (back < 1e-3f) continue;
+        float tb;
+        Vec3 nb;
+        if (back > 0.6f && worldRay(s.simTime, q, toDrone / back, back - 0.5f, tb, nb, kSound)) continue;
+        float path = t + back;
+        float strength = kFarReflection * facing;
+        float score = strength / path;
+        if (score > farScore) {
+            farScore = score;
+            farPath = path;
+            farStrength = strength;
+            farDir = i;
+        }
+        if (i == h.farEchoDir) {
+            keptScore = score;
+            keptPath = path;
+            keptStrength = strength;
         }
     }
-    bool roof = worldRay(s.simTime, at, {0, 1, 0}, kEchoRange, t, n);
+    // keep the reflector heard so far unless another is clearly stronger:
+    // each change fades the echo out and in again
+    if (keptScore > 0 && farScore < 1.5f * keptScore) {
+        farPath = keptPath;
+        farStrength = keptStrength;
+        farDir = h.farEchoDir;
+    }
+    bool roof = worldRay(s.simTime, at, {0, 1, 0}, kEchoRange, t, n, kSound);
     allSum += roof ? t : kEchoRange;
     float reflectors = around / 6.0f;
     float enclosure = roof ? 0.4f + 0.6f * reflectors : 0.3f * reflectors;
@@ -443,6 +506,11 @@ static void refreshHearing(const FlightSnapshot &s, Vec3 dronePos, bool fromPilo
     h.reflectors += (reflectors - h.reflectors) * k;
     if (around) h.echoDistance += (hitSum / around - h.echoDistance) * (h.echoDistance > 0 ? k : 1.0f);
     h.roomSize += (allSum / 7 - h.roomSize) * k;
+    // the far echo's path is taken as it is (the synthesizer glides along a
+    // moving one and fades across a jump), its strength smoothed
+    if (farDir >= 0) h.farEchoPath = farPath;
+    h.farEchoStrength += (farStrength - h.farEchoStrength) * (farDir == h.farEchoDir ? k : 1.0f);
+    h.farEchoDir = farDir;
     h.valid = true;
 }
 

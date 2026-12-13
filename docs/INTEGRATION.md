@@ -1296,6 +1296,13 @@ move (see "Moving surfaces").
 - **Give rough ground its friction.** `fpv_material.friction` is 0.3 by
   default, a smooth floor (wood, laminate, tiles). Concrete, asphalt,
   gravel and grass are about 0.6: set it on their materials.
+- **Mark foliage and nets transparent to sound.** Heard from the pilot,
+  every surface between the pilot and the drone muffles it like a wall
+  (12 dB). Give tree crowns, bushes, nets and fabric
+  `FPV_MATERIAL_TRANSPARENT_TO_SOUND` (usually together with
+  `FPV_MATERIAL_TRANSPARENT_TO_VIDEO`), so the drone is heard through them.
+  Not glass: it blocks sound. Your raycast callback's hits on such a
+  material are looked through as well.
 
 ### Moving surfaces: cars, lifts, platforms
 

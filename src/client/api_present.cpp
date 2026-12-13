@@ -26,6 +26,9 @@ constexpr float kSpeedOfSound = 343.0f;  // m/s, dry air at 20 C
 // The onboard sound is the level heard this far from the drone, so the two
 // match when the drone flies by the pilot.
 constexpr float kReferenceDistance = 2.0f;
+// The far echo is at most this much louder than the direct sound it is
+// added to (a drone hidden behind a ridge, a cliff in full view).
+constexpr float kFarEchoMax = 2.0f;
 // Air absorption grows about with the frequency squared (ISO 9613-1, 20 C,
 // 70 % humidity: 4.7, 9.7, 33 and 117 dB/km at 1, 2, 4 and 8 kHz), so the
 // highs go first: a low-pass where the loss over the distance is 3 dB.
@@ -151,6 +154,18 @@ static Hearing hearing(Vec3 dronePos, Vec3 droneVel, float frameDt) {
         h.reverb = wet * wallLoss * std::min(1.0f, std::sqrt(kReferenceDistance / rr));
         h.reverbTime = std::clamp(pr.enclosure > 0.5f ? 0.3f + 0.04f * pr.roomSize : 0.6f, 0.3f, 2.5f);
         h.onboardReverb = 0.25f * wet;
+        // the echo off a far reflector: its own longer path (drone to the
+        // reflector to the ear), not through the walls that block the
+        // direct sound, so a drone behind a ridge is heard off the rock
+        // face across the valley. Relative to the direct sound (the
+        // synthesizer applies the direct sound's gain to both).
+        float extra = pr.farEchoPath - r;
+        if (h.fromPilot > 0 && pr.farEchoStrength > 1e-3f && extra > 0) {
+            h.farEchoDelay = extra / kSpeedOfSound;
+            float echo = pr.farEchoStrength * std::min(1.0f, kReferenceDistance / pr.farEchoPath);
+            h.farEchoGain = std::min(kFarEchoMax, echo / std::max(h.gain, 1e-4f));
+            h.farEchoCutoff = std::min(20000.0f, std::sqrt(3.0f / (kAirAbsorption * pr.farEchoPath)));
+        }
     }
     return h;
 }

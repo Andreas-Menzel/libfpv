@@ -3670,6 +3670,153 @@ void testVideoHostRaycast() {
     fpv_world_set_raycast_callback(nullptr, nullptr);
 }
 
+// Hearing the drone from the pilot (D31): a wall between them muffles it;
+// the same wall of a material transparent to sound (foliage, nets) is heard
+// through as if it were not there.
+void testHearingMaterials() {
+    Host h(fpv_coords_preset(FPV_COORDS_Y_UP_RIGHT_HANDED, 1));
+    World w = makeLevel(h, 300, 0);
+    float a[3], b[3], c[3], d[3];
+    h.pos(-30, -1, 15, a);
+    h.pos(30, -1, 15, b);
+    h.pos(30, 20, 15, c);
+    h.pos(-30, 20, 15, d);
+    w.quad(a, b, c, d);
+    std::vector<uint8_t> mats(w.idx.size() / 3, 0);
+    mats[2] = mats[3] = 9;  // the wall
+    fpv_material wall{};
+    wall.restitution = 0.2f;
+    wall.friction = 0.3f;
+    CHECK(fpv_material_set(9, &wall) == FPV_OK, "material");
+    fpv_mesh m = w.mesh();
+    m.materials = mats.data();
+    CHECK(fpv_static_surfaces_load(&m, 1) == FPV_OK, "load");
+    Session s;
+    float p[3];
+    h.pos(0, 0, 0, p);
+    s.spawn(p);
+    float pilot[3];
+    h.pos(0, 0, 30, pilot);
+    fpv_drone_set_pilot_position(s.drone, pilot);
+    fpv_set_view(FPV_VIEW_LOS);
+    CHECK(fpv_audio_configure(48000, 2) == FPV_OK, "audio configure");
+    fpv_audio_set_volume(1.0f);
+    s.arm();  // idling on the ground
+    // the level heard from the pilot, dB, once the probes and glides settled
+    auto level = [&] {
+        std::vector<float> buf(4800 * 2);
+        double e = 0;
+        size_t n = 0;
+        for (int i = 0; i < 30; i++) {
+            s.run(0.1f);
+            fpv_audio_read(buf.data(), 4800);
+            if (i < 15) continue;
+            for (float v : buf) e += (double)v * v;
+            n += buf.size();
+        }
+        return 10 * std::log10(e / std::max<size_t>(n, 1) + 1e-20);
+    };
+    // the idling motors' tone and its reflection off the ground interfere,
+    // so the level wanders by a dB or two with the rpm (the hearing itself
+    // is the same): foliage is compared with the open field before and
+    // after it, a wall costs far more
+    auto as = [&](uint32_t flags) {
+        wall.flags = flags;
+        fpv_material_set(9, &wall);
+        return level();
+    };
+    s.run(2.0f);
+    double open1 = as(FPV_MATERIAL_NO_COLLISION);  // not there for the sound either
+    double through = as(FPV_MATERIAL_TRANSPARENT_TO_SOUND);
+    double open2 = as(FPV_MATERIAL_NO_COLLISION);
+    double blocked = as(0);
+    double open = 0.5 * (open1 + open2);
+    std::printf("    heard from 30 m: behind a wall %.1f dB, behind foliage %.1f dB, in the open %.1f / %.1f dB\n",
+                blocked, through, open1, open2);
+    CHECK(s.armed(), "armed");
+    CHECK(blocked < through - 6, "a wall muffles the drone (%.1f vs %.1f dB)", blocked, through);
+    CHECK(std::fabs(through - open) < 3.0, "foliage does not (%.1f vs %.1f dB)", through, open);
+    wall.flags = 0;
+    fpv_material_set(9, &wall);
+    fpv_set_view(FPV_VIEW_FPV);
+    s.destroy();
+}
+
+// The far echo (D31): the drone hidden behind a wall, a cliff 50 m to the
+// side that both the pilot and the drone see. Its echo goes around the
+// wall and comes about 0.25 s after the direct sound: when the motors stop
+// it is still heard, without the cliff only their spin-down is.
+void testHearingFarEcho() {
+    Host h(fpv_coords_preset(FPV_COORDS_Y_UP_RIGHT_HANDED, 1));
+    World w = makeLevel(h, 300, 0);
+    float a[3], b[3], c[3], d[3];
+    h.pos(-10, -1, 15, a);  // the wall between them
+    h.pos(10, -1, 15, b);
+    h.pos(10, 20, 15, c);
+    h.pos(-10, 20, 15, d);
+    w.quad(a, b, c, d);
+    h.pos(50, -1, -150, a);  // the cliff
+    h.pos(50, -1, 200, b);
+    h.pos(50, 120, 200, c);
+    h.pos(50, 120, -150, d);
+    w.quad(a, b, c, d);
+    std::vector<uint8_t> mats(w.idx.size() / 3, 0);
+    mats[4] = mats[5] = 10;  // the cliff
+    fpv_material cliff{};
+    cliff.restitution = 0.2f;
+    cliff.friction = 0.6f;
+    CHECK(fpv_material_set(10, &cliff) == FPV_OK, "material");
+    fpv_mesh m = w.mesh();
+    m.materials = mats.data();
+    CHECK(fpv_static_surfaces_load(&m, 1) == FPV_OK, "load");
+    Session s;
+    float p[3];
+    h.pos(0, 0, 0, p);
+    s.spawn(p);
+    float pilot[3];
+    h.pos(0, 0, 30, pilot);
+    fpv_drone_set_pilot_position(s.drone, pilot);
+    fpv_set_view(FPV_VIEW_LOS);
+    CHECK(fpv_audio_configure(48000, 2) == FPV_OK, "audio configure");
+    fpv_audio_set_volume(1.0f);
+    fpv_audio_set_beep_volume(0.0f);  // Betaflight's disarm beep would cover the tail
+    // idles 2 s, then disarms: the level before (dB) and 0.2-0.35 s after
+    auto tail = [&](double &before) {
+        s.arm();
+        std::vector<float> out, buf(480 * 2);
+        int disarmedAt = -1;
+        for (int i = 0; i < 300; i++) {
+            if (i == 200) s.rc.ch[4] = -1;
+            s.run(0.01f);
+            if (i >= 200 && disarmedAt < 0 && !s.armed()) disarmedAt = i;
+            fpv_audio_read(buf.data(), 480);
+            out.insert(out.end(), buf.begin(), buf.end());
+        }
+        auto lvl = [&](int from, int to) {
+            double e = 0;
+            for (int k = from * 960; k < to * 960 && k < (int)out.size(); k++) e += (double)out[k] * out[k];
+            return 10 * std::log10(e / std::max(1, (to - from) * 960) + 1e-20);
+        };
+        CHECK(disarmedAt > 0, "disarmed");
+        before = lvl(150, 195);
+        return lvl(disarmedAt + 20, disarmedAt + 35);
+    };
+    double before, beforeWithout;
+    double withCliff = tail(before);
+    cliff.flags = FPV_MATERIAL_NO_COLLISION;  // the cliff gone, for the sound
+    fpv_material_set(10, &cliff);
+    double without = tail(beforeWithout);
+    std::printf("    hidden behind a wall, after the motors stop: %.1f dB with the cliff, %.1f dB without "
+                "(idling %.1f / %.1f dB)\n", withCliff, without, before, beforeWithout);
+    CHECK(withCliff > without + 6.0, "the cliff's echo outlasts the motors (%.1f vs %.1f dB)", withCliff, without);
+    CHECK(withCliff > before - 15.0, "and is loud enough to hear (%.1f dB, idling %.1f dB)", withCliff, before);
+    cliff.flags = 0;
+    fpv_material_set(10, &cliff);
+    fpv_set_view(FPV_VIEW_FPV);
+    fpv_audio_set_beep_volume(0.1f);  // the default
+    s.destroy();
+}
+
 // The RC link (D36): off by default; on, Betaflight's OSD shows ELRS's
 // link statistics, and out of range the packets stop: RXLOSS, failsafe.
 void testRcLink() {
@@ -4136,6 +4283,8 @@ int main(int argc, char **argv) {
         {"sim_options", testSimOptions},
         {"pilot_config", testPilotConfig},
         {"video_host_raycast", testVideoHostRaycast},
+        {"hearing_materials", testHearingMaterials},
+        {"hearing_far_echo", testHearingFarEcho},
         {"rc_link", testRcLink},
         {"pinned", testPinned},
         {"terminate_reinit", testTerminateReinit},

@@ -167,8 +167,69 @@ static void testEars() {
     CHECK(db(rms(tail, 1), rms(tail, 0)) < -8, "ends up on the left (%.1f dB)", db(rms(tail, 1), rms(tail, 0)));
 }
 
+// The echo off a far reflector (a rock face): a short beep comes back
+// after the echo's extra delay, as loud as its gain says. A jump of the
+// reflector fades the echo across instead of bending its pitch, so it never
+// clicks; an echo later than the delay line holds is left out.
+static std::vector<float> farEcho(float echoDelay, float gain, float beepFrom, float beepTo, float seconds,
+                                  float delayAfter = -1) {
+    const uint32_t rate = 44100, block = 256;
+    AudioSynth synth;
+    synth.configure(rate, 1);
+    synth.setVolume(1.0f, 1.0f);
+    AudioParams p;
+    p.hearing.fromPilot = 1;
+    p.hearing.gain = 0.5f;
+    p.hearing.delay = 0.01f;
+    p.hearing.farEchoDelay = echoDelay;
+    p.hearing.farEchoGain = gain;
+    std::vector<float> out, buf(block);
+    for (double t = 0; t < seconds; t += (double)block / rate) {
+        bool beep = t >= beepFrom && t < beepTo;
+        if (beep != p.motorBeep || (delayAfter >= 0 && t >= 1.0 && p.hearing.farEchoDelay != delayAfter)) {
+            p.beeper = p.motorBeep = beep;
+            if (delayAfter >= 0 && t >= 1.0) p.hearing.farEchoDelay = delayAfter;
+            synth.setParams(p);
+        }
+        synth.read(buf.data(), block);
+        out.insert(out.end(), buf.begin(), buf.end());
+    }
+    return out;
+}
+
+static double rmsMono(const std::vector<float> &x, double from, double to) {
+    size_t a = (size_t)(from * 44100), b = std::min(x.size(), (size_t)(to * 44100));
+    double sum = 0;
+    for (size_t i = a; i < b; i++) sum += (double)x[i] * x[i];
+    return std::sqrt(sum / std::fmax(1.0, (double)(b - a)));
+}
+
+static void testFarEcho() {
+    // a beep at 0.6-0.8 s, the echo 0.7 s later (a cliff 120 m behind the pilot)
+    std::vector<float> x = farEcho(0.7f, 0.5f, 0.6f, 0.8f, 2.0f);
+    // the same part of the beep in both (its start has a transient)
+    double direct = rmsMono(x, 0.72, 0.79), gap = rmsMono(x, 0.9, 1.25), echo = rmsMono(x, 1.42, 1.49);
+    std::printf("far echo: direct %.4f, between %.6f, echo %.4f (%.1f dB)\n", direct, gap, echo, db(echo, direct));
+    CHECK(gap < direct * 0.01, "silence between the beep and its echo (%.6f)", gap);
+    CHECK(std::fabs(db(echo, direct) - db(0.5, 1)) < 1.5, "the echo at its gain (%.1f dB)", db(echo, direct));
+    // later than the line holds (2.5 s): left out
+    std::vector<float> late = farEcho(2.6f, 0.5f, 0.6f, 0.8f, 3.6f);
+    CHECK(rmsMono(late, 3.25, 3.38) < rmsMono(late, 0.65, 0.78) * 0.01, "an echo too late is left out");
+    // a steady tone whose reflector jumps from 0.3 to 0.9 s at 1 s: no click
+    std::vector<float> j = farEcho(0.3f, 0.3f, 0.3f, 3.0f, 3.0f, 0.9f);
+    size_t at = 44100;
+    double steady = 0, moving = 0;
+    for (size_t i = at - 22050; i < at; i++) steady = std::fmax(steady, std::fabs(j[i] - j[i - 1]));
+    for (size_t i = at; i < at + 44100; i++) moving = std::fmax(moving, std::fabs(j[i] - j[i - 1]));
+    std::printf("far echo: largest step %.4f steady, %.4f across a jump\n", steady, moving);
+    CHECK(moving < steady * 1.3, "a jumping reflector doesn't click (%.4f vs %.4f)", moving, steady);
+    double after = rmsMono(j, 2.4, 2.9), before = rmsMono(j, 0.7, 0.95);
+    CHECK(std::fabs(db(after, before)) < 3.0, "the echo is back after the jump (%.1f dB)", db(after, before));
+}
+
 int main() {
     testEars();
+    testFarEcho();
     for (float fps : {25.0f, 30.0f, 60.0f}) {
         double expected;
         std::vector<double> f = pitches(20.0f, fps, expected);

@@ -15,7 +15,7 @@ constexpr float kBuzzerHz = 2700;   // Betaflight's piezo buzzer
 constexpr float kBeaconHz = 1760;   // the ESCs' beacon tone through the motor windings
 // 2 s of travel (690 m) at up to 192 kHz; farther away the drone is inaudible
 constexpr uint32_t kLineSize = 1u << 19;
-constexpr float kMaxDelay = 2.0f;
+constexpr float kMaxDelay = 2.5f;  // s: 860 m of travel; 2^19 samples hold 2.73 s at 192 kHz
 // Freeverb's comb and all-pass lengths at 44.1 kHz
 constexpr uint32_t kCombLen[] = {1116, 1188, 1277, 1356};
 constexpr uint32_t kAllpassLen[] = {556, 441};
@@ -138,6 +138,8 @@ uint32_t AudioSynth::read(float *out, uint32_t frames) {
     toward(h.front, th.front);
     toward(h.groundGain, th.groundGain);
     toward(h.echoGain, th.echoGain);
+    toward(h.farEchoGain, th.farEchoGain);
+    toward(h.farEchoCutoff, th.farEchoCutoff);
     toward(h.reverb, th.reverb);
     toward(h.reverbTime, th.reverbTime);
     toward(h.onboardReverb, th.onboardReverb);
@@ -155,11 +157,18 @@ uint32_t AudioSynth::read(float *out, uint32_t frames) {
     double delayTarget = std::clamp((double)th.delay * rate, 1.0, maxDelay);
     double groundTarget = std::max(0.0, (double)th.groundDelay * rate);
     double echoTarget = std::max(0.0, (double)th.echoDelay * rate);
+    double farTarget = std::max(0.0, (double)th.farEchoDelay * rate);
     if (m_delay < 0 || std::fabs(delayTarget - m_delay) > 0.05 * rate) {
         m_delay = m_delayStage[0] = m_delayStage[1] = delayTarget;
         m_ground = Smoothed{{groundTarget, groundTarget}, groundTarget};
         m_echo = Smoothed{{echoTarget, echoTarget}, echoTarget};
+        m_farEcho = Smoothed{{farTarget, farTarget}, farTarget};
     }
+    // a far echo whose path jumps (another reflector, or it moved behind
+    // something) is faded out, moved and faded in: gliding the delay across
+    // the jump would bend its pitch
+    if (std::fabs(farTarget - m_farEcho.value) > 0.02 * rate) m_farJump = true;
+    const float farFadeRamp = 1.0f - std::exp(-(float)dt / 0.03f);
     const double follow = 1.0 - std::exp(-1.0 / (rate * 0.04));
     auto smooth = [&](double &value, double stage[2], double target) {
         stage[0] += (target - stage[0]) * follow;
@@ -169,6 +178,7 @@ uint32_t AudioSynth::read(float *out, uint32_t frames) {
     const float aGround = onePole(1500.0f, rate);
 
     const float aAir = onePole(h.airCutoff, rate), aWall = onePole(h.wallCutoff, rate);
+    const float aFarAir = onePole(h.farEchoCutoff, rate);
     const float aShadow = onePole(kShadowHz, rate);
     // one channel: no sides (the ears' delay would only comb-filter the sum)
     const bool stereo = channels >= 2;
@@ -261,11 +271,28 @@ uint32_t AudioSynth::read(float *out, uint32_t frames) {
         if (gg > 1e-4f) x += gg * m_groundLp;
         float eg = hf.echoGain + (h.echoGain - hf.echoGain) * t;
         if (eg > 1e-4f) x += eg * delayTap(std::min(maxDelay, m_delay + m_echo.value));
+        // the far echo: dropped when it would come later than the line holds
+        if (m_farJump) {
+            m_farFade -= m_farFade * farFadeRamp;
+            if (m_farFade < 1e-3f) {
+                m_farFade = 0;
+                m_farEcho = Smoothed{{farTarget, farTarget}, farTarget};
+                m_farJump = false;
+            }
+        } else {
+            smooth(m_farEcho.value, m_farEcho.stage, farTarget);
+            m_farFade += (1.0f - m_farFade) * farFadeRamp;
+        }
+        float fg = (hf.farEchoGain + (h.farEchoGain - hf.farEchoGain) * t) * m_farFade;
+        double farAt = m_delay + m_farEcho.value;
+        float far = fg > 1e-4f && farAt < maxDelay ? fg * delayTap(farAt) : 0.0f;
+        m_farAir += (far - m_farAir) * aFarAir;
         m_air += (x - m_air) * aAir;
         m_wall1 += (m_air - m_wall1) * aWall;
         m_wall2 += (m_wall1 - m_wall2) * aWall;
         float gain = hf.gain + (h.gain - hf.gain) * t;
-        float direct = m_wall2 * gain;
+        // the far echo joins after the walls' filter: it went around them
+        float direct = (m_wall2 + m_farAir) * gain;
         // the two ears. pan and front glide per block and are interpolated
         // per sample, so the ears' delays and filters move without zipper
         // noise; the delay passes from one ear to the other through zero

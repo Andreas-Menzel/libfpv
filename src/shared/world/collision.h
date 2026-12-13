@@ -24,6 +24,7 @@ enum : uint32_t {
     kMatKillsProps = 1u << 0,
     kMatNoCollision = 1u << 1,
     kMatTransparentToVideo = 1u << 2,
+    kMatTransparentToSound = 1u << 3,
 };
 
 struct Triangle {
@@ -134,7 +135,7 @@ public:
     // Collects contacts for a sphere at time simTime. Returns count added.
     size_t sphereContacts(Vec3 centre, float radius, double simTime, std::vector<Contact> &out) const;
     bool raycast(Vec3 origin, Vec3 dir, float maxDist, double simTime, float &outT, Vec3 &outNormal,
-                 uint8_t &outMat, uint32_t &outObject, bool forVideo = false) const;
+                 uint8_t &outMat, uint32_t &outObject, bool forVideo = false, uint32_t alsoSkip = 0) const;
     Material material(uint8_t id) const { return m_materials[id]; }
 
     // --- debug view (the overlay's collision view; mutex() held) ------
