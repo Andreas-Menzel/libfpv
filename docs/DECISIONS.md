@@ -1536,7 +1536,7 @@ switching views does not click.
 the literature on outdoor sound propagation:
 
 - *Travel time and Doppler.* The drone's mono signal goes through a delay
-  line (2 s, 690 m). The read point is the emission time,
+  line (2.5 s, 860 m). The read point is the emission time,
   `tau = r / (c + dr/dt)` with c = 343 m/s, so its change gives the moving
   source's shift `f c / (c - v)` exactly (checked: 1760 Hz at 40 m/s gives
   1993 / 1576 Hz approaching / receding, theory 1992 / 1576). The host sets
@@ -1566,7 +1566,12 @@ the literature on outdoor sound propagation:
   for n walls (12, 19, 24, 28 dB) and a 12 dB/octave low-pass at
   20000 / (1 + 11.5 n^1.5) Hz (1.6 kHz, 620 Hz, 340 Hz, 220 Hz). A 5"
   quad's blade-pass tone is around 1 kHz, so behind one wall it is muffled,
-  behind two only its rumble is left.
+  behind two only its rumble is left. Surfaces of a material with
+  `FPV_MATERIAL_TRANSPARENT_TO_SOUND` (foliage, nets, fabric) are looked
+  through, by these rays and the echo probes: a tree line or a net was
+  counted as a wall (12 dB each), so a drone flying along a forest edge was
+  lost. Leaves and netting do scatter a little of the highs, but far less
+  than a dB per metre; glass, by contrast, blocks sound and stays a wall.
 - *The ground.* The reflection off the ground under the ear (an image
   source), at half the level: a copy a little later, which comb-filters the
   direct sound and sweeps as the drone climbs or comes closer, the familiar
@@ -1592,6 +1597,26 @@ the literature on outdoor sound propagation:
   source is: far drones sound wetter, the main distance cue indoors.
   Onboard, a quarter of the send: a room around the drone is audible, but
   the props are close.
+- *Far echoes.* Heard from the pilot, the six horizontal rays reach 400 m
+  and six more look 20 degrees up (a slope, a rock face above the pilot).
+  A surface beyond the 40 m of the slap echo is a far reflector if it faces
+  the ear (no grazing ground: the cosine between its normal and the ray at
+  least 0.2) and the drone sees it too (one more ray, from the reflector to
+  the drone). Of those, the strongest is heard (reflection 0.6 times that
+  cosine, over its path drone -> reflector -> ear): an echo of its own
+  delay, (path - r) / c, and level, 0.6 cos 2 m / path against the onboard
+  level. A cliff, a valley side or a facade across a square answers a
+  drone a moment later, as it does in the mountains. It does not go
+  through the walls between the ear and the drone: it went around them, so
+  a drone hidden behind a ridge is still heard off the rock face across
+  the valley (at most 6 dB over the muffled direct sound), with its own air
+  absorption over the longer path. The reflector heard is kept until
+  another is 1.5 times stronger, and a jump of the echo's path (another
+  reflector) fades it out (30 ms), moves it and fades it in again: gliding
+  its delay across the jump would bend its pitch. An echo later than the
+  delay line holds is left out. One echo, not one per direction: the
+  strongest dominates what a pilot hears, and the probe stays at 13 rays
+  plus at most 12 short ones, 10 times a second.
 
 - *The two ears.* The output is stereo (`fpv_audio_configure(rate, 2)`).
   The drone's direction in the ear's frame (the listener's rotation, or

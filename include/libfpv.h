@@ -288,7 +288,10 @@ enum fpv_material_flags {
     /* Not collided with, but still occludes the video signal. */
     FPV_MATERIAL_NO_COLLISION = 1u << 1,
     /* Does not degrade the video signal (glass, foliage, nets). */
-    FPV_MATERIAL_TRANSPARENT_TO_VIDEO = 1u << 2
+    FPV_MATERIAL_TRANSPARENT_TO_VIDEO = 1u << 2,
+    /* Does not block or echo the drone's sound heard from the pilot
+     * (foliage, nets, fabric). Glass does block sound: leave it unset. */
+    FPV_MATERIAL_TRANSPARENT_TO_SOUND = 1u << 3
 };
 
 typedef struct fpv_material {
