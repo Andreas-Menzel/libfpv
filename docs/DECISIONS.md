@@ -117,6 +117,12 @@ for v1.
   `USE_OSD` before it), so Betaflight has three OSD profiles like a real
   quad, and the CLI's `osd_profile_2_name`/`_3_name` point at
   Betaflight patch `0019`'s fields (D15).
+* `0026-osd-hd-canvas.patch`: the fake OSD displayport's buffers hold the
+  HD canvas (53 × 20) and it draws on the canvas of the video system: the
+  analog 30 × 16 (13 rows on NTSC) or, with `vcd_video_system = HD`, the
+  canvas the goggles announce (`osdHdCanvasCols/Rows`, 53 × 20 unless the
+  host sets another); `StateOutput` carries the 53-wide buffer and the
+  canvas. The target defines `USE_OSD_HD` too (D15).
 
 ### D37. Client, server and shared code
 
@@ -315,6 +321,12 @@ its default.
   whole EEPROM. The RPM filter's group is new to the SITL, and without
   this every player's EEPROM, tunes and switches included, would be reset
   on upgrade. `dshot.c` skips its interrupt guard in a simulator.
+* `0020-sim-osd-on-simitl-displayport.patch`: in simulator builds the
+  OSD always goes to SimITL's displayport (`max7456DisplayPortInit`), for
+  the HD video system too (a real flight controller uses MSP displayport
+  there), and with `USE_OSD_HD` the defaults stay the analog ones (video
+  system AUTO, elements around column 15, row 7): libfpv sets the video
+  system and the layout from the quad's preset (D15).
 * `0019-osd-profiles-keep-eeprom-layout.patch`: with three OSD profiles
   (SimITL patch `0025`, D15) `osdConfig_t` keeps only profile 1's name in
   place; the names of profiles 2 and 3 are `profileMore`, at the end of
@@ -1025,8 +1037,8 @@ Betaflight Configurator's MAX7456 fonts (`default.mcm` for the analog look,
 384×288 atlas. `fpv_osd_draw_data` returns quads in the same draw-data
 format as the overlay, so a host needs only one renderer.
 `fpv_osd_render_rgba` rasterises on the CPU for hosts that prefer a
-texture. SimITL's OSD canvas is the 30×16 analog grid. "HD look" uses the
-bold font in a 16:9 viewport; it does not add an HD (53×20) canvas.
+texture. SimITL's OSD canvas was the 30×16 analog grid. "HD look" uses the
+bold font in a 16:9 viewport; the HD canvas came later (below).
 
 **NTSC shows 13 rows (2026-11).** A real OSD chip fits 13 rows of 18-line
 glyphs in NTSC's 240 field lines, and Betaflight's displayport says so:
@@ -1045,6 +1057,29 @@ below row 12 onto it, as a real flight controller does. The F8 OSD editor
 and `fpv_osd_draw_data` (the same grid as the video feed draws it) follow
 `osdVisibleRows()`, and so does the kamikaze build's centred OSD.
 `frame.osd` stays 30×16: rows 13 to 15 are blank on NTSC.
+
+**The HD canvas (2026-12).** DJI's and Walksnail's goggles announce a 53×20
+canvas to Betaflight over MSP displayport, and Betaflight lays the OSD out
+on it (`vcd_video_system = HD`); a real quad's `diff all` has its element
+positions on that canvas, columns past 31 in the position's bit 10. libfpv
+stretched the 30×16 grid over 16:9 with a margin: cells about 1.56 times
+too wide and 1.15 times too tall at 1080p, and a real HD layout could not
+fit. A DVR of DJI Goggles 3 with an O4 Pro (Betaflight 2025.12, 1920×1080)
+shows the canvas over the whole picture without a margin: 1920/53 by 54
+pixel cells, glyphs centred in them, row 19 at the bottom edge. Now a vtx
+preset of type `digital` gives the canvas (`"osdCanvas": [53, 20]` by
+default, another size with that key, none for `hdzero`, whose goggles keep
+the analog grid here); the quad's video system is then HD
+(`presetVideoSystem()`), set like NTSC above, and libfpv hands the canvas
+to SimITL's displayport at every boot as the goggles would
+(`bfb_osd_set_hd_canvas`; Betaflight's `osd_canvas_*` settings exist only
+in debug builds). The first-run layout has an HD version (PAL's elements at
+the canvas' corners and centre, current and mAh above the bottom right
+where DJI's goggles draw their own row). `frame.osd` is 53×20 with a stride
+of `FPV_OSD_COLS`, `frame.osd_cols`/`osd_rows` give the canvas (ABI 2);
+the analog grid is its top left 30×16 (`FPV_OSD_SD_COLS`/`_ROWS`).
+`fpv_osd_draw_data` draws an HD canvas over the whole 16:9 viewport,
+`cols` by `rows` cells, in either style's font.
 
 **Three OSD profiles (2026-11).** SimITL's target built Betaflight with
 one OSD profile, so a real quad's diff with elements in profiles 2 and 3

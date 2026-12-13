@@ -13,6 +13,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <functional>
 #include <string>
 #include <thread>
@@ -2505,6 +2506,103 @@ void testOsdProfiles() {
     s.destroy();
 }
 
+// A DJI or Walksnail vtx gives Betaflight the HD canvas (vcd_video_system =
+// HD, 53 x 20, as the goggles announce it over MSP displayport): Betaflight
+// draws on all of it, libfpv's HD layout uses its corners (columns past 31
+// need the position's extra x bit), and the renderer covers the whole 16:9
+// picture with it, 1920/53 by 1080/20 pixel cells as DJI's goggles. Back on
+// an analog quad the canvas is the chip's 30 x 16 again.
+void testOsdHdCanvas() {
+    namespace fs = std::filesystem;
+    auto cli = [](const std::string &cmd) {
+        char *o = nullptr;
+        CHECK(fpv_cli_exec(cmd.c_str(), &o) == FPV_OK, "cli %s: %s", cmd.c_str(), fpv_last_error());
+        std::string r = o ? o : "";
+        fpv_free(o);
+        return r;
+    };
+    // the freestyler with a DJI-class vtx, as a user preset
+    fpv_global_terminate();
+    {
+        fs::path quad = fs::path(g_dataDir) / "presets" / "quad";
+        std::ifstream in(quad / "freestyler-5.json");
+        std::string json((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        size_t name = json.find("\"fileName\": \"freestyler-5\"");
+        size_t vtx = json.find("\"vtx\": \"TBS Unify Pro32 HV\"");
+        CHECK(name != std::string::npos && vtx != std::string::npos, "freestyler preset found");
+        if (name == std::string::npos || vtx == std::string::npos) return;
+        json.replace(vtx, std::strlen("\"vtx\": \"TBS Unify Pro32 HV\""), "\"vtx\": \"Digital HD vtx\"");
+        json.replace(name, std::strlen("\"fileName\": \"freestyler-5\""), "\"fileName\": \"freestyler-5-hd\"");
+        size_t title = json.find("\"name\": \"Freestyler");
+        json.insert(title + std::strlen("\"name\": \""), "HD ");
+        std::ofstream(quad / "freestyler-5-hd.json") << json;
+    }
+    if (!init(fpv_coords_preset(FPV_COORDS_Y_UP_RIGHT_HANDED, 1))) return;
+    loadWorld(makeLevel(Host(fpv_coords_preset(FPV_COORDS_Y_UP_RIGHT_HANDED, 1)), 100, 0));
+    Session s;
+    float p[3] = {0, 0.1f, 0};
+    s.spawn(p, "freestyler-5-hd");
+    s.run(5.0f);  // past the boot logo
+    auto dump = [&] {
+        for (uint32_t r = 0; r < s.f.osd_rows; r++) {
+            std::string row((const char *)&s.f.osd[r * FPV_OSD_COLS], s.f.osd_cols);
+            for (char &c : row) if ((unsigned char)c < 32 || (unsigned char)c > 126) c = c ? '#' : ' ';
+            std::printf("    |%s|\n", row.c_str());
+        }
+    };
+    CHECK(cli("get vcd_video_system").find("= HD") != std::string::npos, "video system HD: %s",
+          cli("get vcd_video_system").c_str());
+    CHECK(s.f.osd_cols == 53 && s.f.osd_rows == 20, "HD canvas %ux%u", s.f.osd_cols, s.f.osd_rows);
+    // the flight mode at column 47 (bit 10 carries x's bit 5)
+    const int flymode = (47 & 31) | ((47 & 32) << 5) | (1 << 5) | (1 << 11);
+    CHECK(cli("get osd_flymode_pos").find("= " + std::to_string(flymode)) != std::string::npos,
+          "flight mode at column 47: %s", cli("get osd_flymode_pos").c_str());
+    int right = 0, bottom = 0;
+    auto shown = [&](int r, int c) {
+        uint8_t g = s.f.osd[r * FPV_OSD_COLS + c];
+        return g != 0 && g != ' ';
+    };
+    for (int c = FPV_OSD_SD_COLS; c < 53; c++) right += shown(1, c);
+    for (int c = 0; c < 53; c++) bottom += shown(17, c) || shown(18, c);
+    CHECK(right > 0, "characters right of the analog grid's 30 columns");
+    CHECK(bottom > 0, "characters on rows 17 and 18");
+    if (!right || !bottom) dump();
+
+    // the renderer: 53 x 20 cells over 1920 x 1080, no margin
+    const uint32_t w = 1920, h = 1080;
+    std::vector<uint8_t> rgba((size_t)w * h * 4);
+    CHECK(fpv_osd_render_rgba(&s.f, rgba.data(), w, h, 0, FPV_OSD_STYLE_HD) == FPV_OK, "render HD");
+    auto lit = [&](int c, int r) {
+        int n = 0;
+        for (int y = r * 54; y < (r + 1) * 54; y++)
+            for (int x = (int)std::ceil(c * 1920.0 / 53 - 0.5); x < (int)std::ceil((c + 1) * 1920.0 / 53 - 0.5); x++)
+                n += rgba[((size_t)y * w + x) * 4 + 3] != 0;
+        return n;
+    };
+    int litCells = 0, wrongCells = 0;
+    for (int r = 0; r < 20; r++)
+        for (int c = 0; c < 53; c++) {
+            uint8_t g = s.f.osd[r * FPV_OSD_COLS + c];
+            bool shown = g != 0 && g != ' ';
+            int n = lit(c, r);
+            litCells += shown && n > 0;
+            wrongCells += !shown && n > 0;
+        }
+    CHECK(litCells > 10 && wrongCells == 0, "glyphs in their 36.2 x 54 px cells: %d lit, %d stray", litCells, wrongCells);
+
+    // an analog quad again: the chip's 30 x 16
+    CHECK(fpv_drone_set_preset(s.drone, "freestyler-5") == FPV_OK, "analog preset: %s", fpv_last_error());
+    s.run(5.0f);
+    CHECK(cli("get vcd_video_system").find("= PAL") != std::string::npos, "video system PAL again");
+    CHECK(s.f.osd_cols == 30 && s.f.osd_rows == 16, "analog canvas %ux%u", s.f.osd_cols, s.f.osd_rows);
+    int outside = 0;
+    for (int r = 0; r < FPV_OSD_ROWS; r++)
+        for (int c = 0; c < FPV_OSD_COLS; c++)
+            outside += (r >= 16 || c >= 30) && s.f.osd[r * FPV_OSD_COLS + c] != 0 && s.f.osd[r * FPV_OSD_COLS + c] != ' ';
+    CHECK(outside == 0, "nothing outside the analog canvas (%d)", outside);
+    s.destroy();
+}
+
 // The OSD redraws like a real quad's (Betaflight's osd_framerate_hz, 12 Hz
 // by default), not a few times a second: the SITL receiver once reported a
 // new RC frame on every scheduler pass, and the RX task starved the OSD and
@@ -4034,6 +4132,7 @@ int main(int argc, char **argv) {
         {"osd_profiles", testOsdProfiles},
         {"osd_audio_overlay", testOsdAudioOverlay},
         {"osd_refresh", testOsdRefresh},
+        {"osd_hd_canvas", testOsdHdCanvas},
         {"sim_options", testSimOptions},
         {"pilot_config", testPilotConfig},
         {"video_host_raycast", testVideoHostRaycast},

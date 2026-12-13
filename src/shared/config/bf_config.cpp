@@ -54,8 +54,9 @@ bool startsWith(const std::string &s, const char *p) { return s.rfind(p, 0) == 0
 constexpr int kPidProfileCount = 4;
 constexpr int kRateProfileCount = 4;
 
-// OSD position: x | y << 5, visible in OSD profile 1.
-int osdPos(int x, int y) { return (x & 31) | ((y & 31) << 5) | (1 << 11); }
+// OSD position: x | y << 5, visible in OSD profile 1; columns past 31 (HD
+// canvases) set bit 10 for x's bit 5 (Betaflight's OSD_POS).
+int osdPos(int x, int y) { return (x & 31) | ((x & 32) << 5) | ((y & 31) << 5) | (1 << 11); }
 
 }  // namespace
 
@@ -90,10 +91,35 @@ std::string betaflightBaseDefaults() {
 std::string betaflightBombOsdLine() { return "set osd_custom_msg0_pos = " + std::to_string(osdPos(10, 3)) + "\n"; }
 #endif
 
-std::string betaflightOsdLayout(bool ntsc) {
-    // NTSC shows 13 rows: the bottom elements go 2 rows up, the middle ones 1
-    int lo = ntsc ? 2 : 0, mid = ntsc ? 1 : 0;
+std::string BfVideo::script() const { return std::string("set vcd_video_system = ") + name() + "\n"; }
+
+std::string betaflightOsdLayout(const BfVideo &video) {
     std::ostringstream s;
+    if (video.system == BfVideo::Hd) {
+        // PAL's layout on the HD canvas: the same elements at its corners,
+        // bottom and centre (Betaflight's HD defaults centre on column 26,
+        // row 10 of 53 x 20). DJI's goggles draw their own row over the
+        // bottom right (voltage, link, bitrate, goggles battery: columns 35
+        // to 49 of rows 17 and 18) and the recording time on row 5 right:
+        // current and mAh stay above that row, the timer left of it.
+        const int w = video.cols, h = video.rows, cx = w / 2, cy = h / 2;
+        s << "set osd_avg_cell_voltage_pos = " << osdPos(1, h - 2) << "\n";
+        s << "set osd_vbat_pos = " << osdPos(1, h - 3) << "\n";
+        s << "set osd_current_pos = " << osdPos(w - 7, h - 5) << "\n";
+        s << "set osd_mah_drawn_pos = " << osdPos(w - 7, h - 4) << "\n";
+        s << "set osd_tim_2_pos = " << osdPos(cx - 3, h - 2) << "\n";
+        s << "set osd_flymode_pos = " << osdPos(w - 6, 1) << "\n";
+        s << "set osd_throttle_pos = " << osdPos(1, 1) << "\n";
+        s << "set osd_crosshairs_pos = " << osdPos(cx - 2, cy - 1) << "\n";
+        s << "set osd_warnings_pos = " << osdPos(cx - 6, cy + 3) << "\n";
+        s << "set osd_disarmed_pos = " << osdPos(cx - 3, cy - 4) << "\n";
+        s << "set osd_gps_speed_pos = " << osdPos(cx - 2, 1) << "\n";
+        s << "set osd_craft_name_pos = " << osdPos(cx - 4, h - 5) << "\n";
+        return s.str();
+    }
+    // NTSC shows 13 rows: the bottom elements go 2 rows up, the middle ones 1
+    const bool ntsc = video.ntsc();
+    int lo = ntsc ? 2 : 0, mid = ntsc ? 1 : 0;
     s << "set osd_avg_cell_voltage_pos = " << osdPos(1, 14 - lo) << "\n";
     s << "set osd_vbat_pos = " << osdPos(1, 13 - lo) << "\n";
     s << "set osd_current_pos = " << osdPos(23, 13 - lo) << "\n";
@@ -109,7 +135,7 @@ std::string betaflightOsdLayout(bool ntsc) {
     return s.str();
 }
 
-std::string betaflightFirstRunScript(bool ntsc) {
+std::string betaflightFirstRunScript(const BfVideo &video) {
     std::ostringstream s;
     s << betaflightBaseDefaults();
     s << "aux 1 1 1 1700 2100 0 0\n";   // ANGLE on AUX2 high
@@ -118,8 +144,8 @@ std::string betaflightFirstRunScript(bool ntsc) {
     s << modeLine(4, kAirModeSwitch) << "\n";  // AIR MODE on AUX5 high
     s << modeLine(5, kOsdSwitch) << "\n";      // OSD DISABLE on AUX6 high
     s << "set crashflip_rate = 30\n";   // turtle cuts power past ~90 deg and fast spins
-    s << "set vcd_video_system = " << (ntsc ? "NTSC" : "PAL") << "\n";
-    s << betaflightOsdLayout(ntsc);
+    s << video.script();
+    s << betaflightOsdLayout(video);
     s << "set craft_name = LIBFPV\n";
 #if defined(LIBFPV_KAMIKAZE)
     s << betaflightBombOsdLine();
@@ -158,7 +184,7 @@ std::string betaflightSwitchMigration(const std::string &auxDump, const std::vec
     return out;
 }
 
-CliFilterResult filterCliCommands(const std::string &commands, bool ntsc) {
+CliFilterResult filterCliCommands(const std::string &commands, const BfVideo &video) {
     CliFilterResult r;
     static const char *kRefused[] = {"bl",       "dfu",        "msc",       "escprog", "serialpassthrough",
                                      "gpspassthrough", "flash_erase", "flash_write", "flash_read", "flash_scan",
@@ -183,7 +209,7 @@ CliFilterResult filterCliCommands(const std::string &commands, bool ntsc) {
             // the CLI session ends by itself; never reboot from here
         } else if (cmd == "defaults") {
             // libfpv's own defaults (modes, OSD), never a non-arming config
-            out << "defaults nosave\n" << betaflightFirstRunScript(ntsc);
+            out << "defaults nosave\n" << betaflightFirstRunScript(video);
             r.needsBaseDefaults = true;
         } else {
             out << line << "\n";
@@ -206,7 +232,7 @@ const char *betaflightModeName(int boxId) {
     return it == names.end() ? "MODE" : it->second;
 }
 
-DiffImport buildDiffImport(const std::string &diffText, bool ntsc) {
+DiffImport buildDiffImport(const std::string &diffText, const BfVideo &video) {
     DiffImport imp;
 
     // Hardware-specific commands: they describe the real flight controller,
@@ -444,7 +470,7 @@ DiffImport buildDiffImport(const std::string &diffText, bool ntsc) {
     // clear all mode slots, then libfpv's base and the remapped modes
     for (int i = 0; i < 20; i++) s << "aux " << i << " 0 0 900 900 0 0\n";
     s << betaflightBaseDefaults();
-    s << "set vcd_video_system = " << (ntsc ? "NTSC" : "PAL") << "\n";
+    s << video.script();
     for (auto &l : auxOut) {
         s << l << "\n";
         imp.applied.push_back(l);

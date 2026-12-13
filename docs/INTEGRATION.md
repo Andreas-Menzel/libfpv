@@ -166,7 +166,9 @@ in three steps:
    font pixel two of the 720 samples wide and one field line tall, all 18
    rows of a glyph, `osd_rows` rows of them: 360 × 288 for 16 rows, 360 ×
    234 for 13 (Betaflight's video system set to NTSC keeps the elements
-   within them; rows 13 to 15 of `frame.osd` are blank). Place that grid
+   within them; rows 13 to 15 of the grid are blank). The analog grid is
+   the top left 30 × 16 (`FPV_OSD_SD_COLS` × `FPV_OSD_SD_ROWS`) of
+   `frame.osd`, whose row stride is `FPV_OSD_COLS` (53). Place that grid
    as the chip writes it, unscaled: column 0 starts 9 samples into the
    line (column 29 is cut at the right edge), 13 rows starting 4 frame
    lines above the picture's top, PAL's 16 rows filling its 576 frame
@@ -187,7 +189,9 @@ in three steps:
    bilinear") so the OSD's pixels stay crisp. For an analog field, move it
    down half a line when `field_parity` is 1 (bob).
 3. **The OSD on top**, digital or with the effects off, in the player's
-   `osd_style`.
+   `osd_style`. A DJI or Walksnail quad's Betaflight draws on the HD canvas
+   (`frame.osd_cols` × `frame.osd_rows`, 53 × 20): `fpv_osd_draw_data`
+   spreads it over the whole 16:9 picture, as those goggles do.
 
 `fpv_video_gl3.h`'s GLSL is the reference for every step. HLSL needs only
 renames: `texelFetch` → `Load`, `fract` → `frac`, `mix` → `lerp`. Its hash
@@ -199,7 +203,9 @@ names a file in `presets/camera` (`tvl`, `aspect` "4:3" or "16:9", `system`
 NTSC or PAL, `sharpening`; a digital camera's `height` and `fps`). The VTX
 file gives `powerMw`, `powerNoise` (0..1, motor noise reaching the video),
 `minCellVoltage` (brownouts) and, for digital links, `height`, `fps`,
-`freezes` and `sensitivityDbm`.
+`freezes`, `sensitivityDbm` and `osdCanvas` (the OSD canvas the goggles
+announce to Betaflight, `[53, 20]` by default for `"type": "digital"`,
+none for `"hdzero"`: the analog 30 × 16).
 
 ## The RC link
 

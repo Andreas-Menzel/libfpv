@@ -30,6 +30,7 @@
 #include "io/gps_virtual.h"
 #include "osd/osd.h"
 #include "osd/osd_elements.h"
+#include "io/displayport_fake.h"
 #include "drivers/barometer/barometer_virtual.h"
 #include "rx/rx.h"
 #include "pg/pg.h"
@@ -315,6 +316,18 @@ void bfb_osd_set_host_message(int index, const char *text)
 void bfb_osd_set_aim_dot(int on)
 {
     osdHostAimDot = on != 0;
+}
+
+void bfb_osd_set_hd_canvas(int cols, int rows)
+{
+    osdHdCanvasCols = (uint8_t)cols;
+    osdHdCanvasRows = (uint8_t)rows;
+}
+
+void bfb_osd_canvas(int *cols, int *rows)
+{
+    *cols = osdScreenCols;
+    *rows = osdScreenRows;
 }
 
 int bfb_osd_disabled(void)

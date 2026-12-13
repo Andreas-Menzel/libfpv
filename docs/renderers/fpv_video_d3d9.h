@@ -581,8 +581,8 @@ static int fpv_video_d3d9__osd_rows(const fpv_frame *f, int active_lines) {
     /* a libfpv older than osd_rows: 13 on NTSC */
     if (f->struct_size >= offsetof(fpv_frame, video_feed) + offsetof(fpv_video_feed, osd_rows) + sizeof(uint32_t) &&
         f->video_feed.osd_rows)
-        return f->video_feed.osd_rows < FPV_OSD_ROWS ? 13 : FPV_OSD_ROWS;
-    return active_lines >= 288 ? FPV_OSD_ROWS : 13;
+        return f->video_feed.osd_rows < FPV_OSD_SD_ROWS ? 13 : FPV_OSD_SD_ROWS;
+    return active_lines >= 288 ? FPV_OSD_SD_ROWS : 13;
 }
 static int fpv_video_d3d9__osd_chip(fpv_video_d3d9 *v, IDirect3DDevice9 *dev, const fpv_frame *f, int rows) {
     const int per = 18, skip = 0, lines = rows * per;
@@ -597,7 +597,7 @@ static int fpv_video_d3d9__osd_chip(fpv_video_d3d9 *v, IDirect3DDevice9 *dev, co
     if (FAILED(v->osd->LockRect(0, &lr, NULL, 0))) return 0;
     for (int y = 0; y < lines; y++) memset((uint8_t *)lr.pBits + (size_t)y * lr.Pitch, 0, 360 * 4);
     for (int r = 0; r < rows; r++)
-        for (int c = 0; c < FPV_OSD_COLS; c++) {
+        for (int c = 0; c < FPV_OSD_SD_COLS; c++) {
             unsigned g = f->osd[r * FPV_OSD_COLS + c];
             if (g == 0 || g == ' ') continue;
             for (int y = 0; y < per; y++) {

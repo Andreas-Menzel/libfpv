@@ -53,7 +53,7 @@ VideoSpec videoSpec(const DronePreset &p) {
     s.aspect = c.aspect > 0.5f ? c.aspect : 4.0f / 3.0f;
     s.displayAspect = c.displayAspect > 0.5f ? c.displayAspect : s.aspect;
     // NTSC's 13 rows only where the camera preset asks (as presetNtsc())
-    s.osdRows = !v.digital && c.system == FPV_VIDEO_NTSC && c.osdRows < FPV_OSD_ROWS ? 13 : FPV_OSD_ROWS;
+    s.osdRows = !v.digital && c.system == FPV_VIDEO_NTSC && c.osdRows < FPV_OSD_SD_ROWS ? 13 : FPV_OSD_SD_ROWS;
     s.powerDbm = 10.0f * std::log10(std::max(v.powerMw, 0.01f));
     s.powerNoise = std::clamp(v.powerNoise, 0.0f, 1.0f);
     s.minVoltage = v.minVoltage;

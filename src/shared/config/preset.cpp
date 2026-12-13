@@ -205,6 +205,18 @@ DronePreset loadPresetFile(const std::string &quadJsonPath) {
             p.vtx.fps = num(v, "fps", 60.0f);
             p.vtx.freezes = v.value("freezes", type != "hdzero");
             p.vtx.sensitivityDbm = num(v, "sensitivityDbm", type == "hdzero" ? -92.0f : -98.0f);
+            // the OSD canvas the goggles announce to Betaflight (MSP
+            // displayport): DJI's and Walksnail's 53 x 20; HDZero's
+            // goggles get the analog 30 x 16 (none here)
+            p.vtx.osdCols = type == "digital" ? kHdOsdCols : 0;
+            p.vtx.osdRows = type == "digital" ? kHdOsdRows : 0;
+            if (v.contains("osdCanvas") && v["osdCanvas"].is_array() && v["osdCanvas"].size() == 2) {
+                p.vtx.osdCols = v["osdCanvas"][0].get<int>();
+                p.vtx.osdRows = v["osdCanvas"][1].get<int>();
+            }
+            if (p.vtx.osdCols <= FPV_OSD_SD_COLS || p.vtx.osdCols > FPV_OSD_COLS || p.vtx.osdRows < FPV_OSD_SD_ROWS ||
+                p.vtx.osdRows > FPV_OSD_ROWS)
+                p.vtx.osdCols = p.vtx.osdRows = 0;
         } catch (...) {
         }
     }
@@ -317,7 +329,12 @@ bool ensureCameraClearance(DronePreset &p) {
 }
 
 bool presetNtsc(const DronePreset &p) {
-    return !p.vtx.digital && p.camera.system == FPV_VIDEO_NTSC && p.camera.osdRows < FPV_OSD_ROWS;
+    return !p.vtx.digital && p.camera.system == FPV_VIDEO_NTSC && p.camera.osdRows < FPV_OSD_SD_ROWS;
+}
+
+BfVideo presetVideoSystem(const DronePreset &p) {
+    if (p.vtx.digital && p.vtx.osdCols > 0 && p.vtx.osdRows > 0) return BfVideo::hd(p.vtx.osdCols, p.vtx.osdRows);
+    return BfVideo::analog(presetNtsc(p));
 }
 
 DronePreset builtinDefaultPreset() {

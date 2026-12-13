@@ -1,0 +1,50 @@
+diff --git a/src/main/fc/init.c b/src/main/fc/init.c
+index ab337a144..951c8c3b0 100644
+--- a/src/main/fc/init.c
++++ b/src/main/fc/init.c
+@@ -875,11 +875,18 @@ void init(void)
+     if (featureIsEnabled(FEATURE_OSD)) {
+         osdDisplayPortDevice_e device;
+ 
++#if defined(SIMULATOR_BUILD)
++        // SimITL's displayport (max7456DisplayPortInit) is the screen for
++        // every video system: the analog chip's grid, or the HD canvas the
++        // goggles would announce over MSP displayport
++        device = OSD_DISPLAYPORT_DEVICE_MAX7456;
++#else
+         if (vcdProfile()->video_system == VIDEO_SYSTEM_HD) {
+             device = OSD_DISPLAYPORT_DEVICE_MSP;
+         } else {
+             device = osdConfig()->displayPortDevice;
+         }
++#endif
+ 
+         switch(device) {
+ 
+diff --git a/src/main/osd/osd.c b/src/main/osd/osd.c
+index 4549b07a7..541d3c26b 100644
+--- a/src/main/osd/osd.c
++++ b/src/main/osd/osd.c
+@@ -460,7 +460,8 @@ void pgResetFn_osdConfig(osdConfig_t *osdConfig)
+ void pgResetFn_osdElementConfig(osdElementConfig_t *osdElementConfig)
+ {
+ // If user includes OSD_HD in the build assume they want to use it as default
+-#ifdef USE_OSD_HD
++// (the simulator sets the video system and the layout from its preset)
++#if defined(USE_OSD_HD) && !defined(SIMULATOR_BUILD)
+     uint8_t midRow = 10;
+     uint8_t midCol = 26;
+ #else
+diff --git a/src/main/pg/vcd.c b/src/main/pg/vcd.c
+index c0a8b6af9..36866bdc4 100644
+--- a/src/main/pg/vcd.c
++++ b/src/main/pg/vcd.c
+@@ -33,7 +33,7 @@ PG_REGISTER_WITH_RESET_FN(vcdProfile_t, vcdProfile, PG_VCD_CONFIG, 0);
+ void pgResetFn_vcdProfile(vcdProfile_t *vcdProfile)
+ {
+     // Make it obvious on the configurator that the FC doesn't support HD
+-#ifdef USE_OSD_HD
++#if defined(USE_OSD_HD) && !defined(SIMULATOR_BUILD)
+     vcdProfile->video_system = VIDEO_SYSTEM_HD;
+ #else
+     vcdProfile->video_system = VIDEO_SYSTEM_AUTO;

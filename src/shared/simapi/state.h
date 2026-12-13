@@ -8,6 +8,7 @@
 #include <cstdint>
 
 #include "fpv_math.h"
+#include "libfpv.h"
 #include "input/channels.h"
 #include "rc/rc_link.h"
 #if defined(LIBFPV_KAMIKAZE)
@@ -55,8 +56,11 @@ struct FlightSnapshot {
     // the RC link (D36), when simulated
     bool rcLinkOn = false;
     RcLinkStatus rcLink;
-    std::array<uint8_t, 16 * 30> osd{};
+    // Betaflight's OSD, row major, stride FPV_OSD_COLS; its canvas is the top
+    // left osdCols x osdRows (30 x 16 analog, e.g. 53 x 20 HD)
+    std::array<uint8_t, FPV_OSD_ROWS * FPV_OSD_COLS> osd{};
     uint32_t osdRevision = 0;
+    uint32_t osdCols = FPV_OSD_SD_COLS, osdRows = FPV_OSD_SD_ROWS;
     std::array<float, kChannelCount> channels{};
     // Counts the jumps (portal passes, teleports): no interpolation across one.
     uint32_t teleports = 0;

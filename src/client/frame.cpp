@@ -35,18 +35,20 @@ constexpr uint8_t kAimDotGlyph = 0x09;
 // crosshairs' centre sits by default; a lit fuse clears the OSD for
 // "!...BOOM...!" in the middle, like Betaflight's own "ARMED" screen;
 // after the blast the feed is gone, OSD and all.
-static void warheadOsd(uint8_t *osd, WarheadState state) {
+static void warheadOsd(uint8_t *osd, int cols, int rows, WarheadState state) {
+    // the analog canvas: the rows the video system shows
+    if (cols <= FPV_OSD_SD_COLS) rows = osdVisibleRows();
     if (state == WarheadState::Detonated) {
         clearOsd(osd);
     } else if (state == WarheadState::Igniting) {
         clearOsd(osd);
         static const char kBoom[] = "!...BOOM...!";
         int n = (int)sizeof(kBoom) - 1;
-        int row = osdVisibleRows() / 2, col = FPV_OSD_COLS / 2 - n / 2;  // as osdShowArmed()
+        int row = rows / 2, col = cols / 2 - n / 2;  // as osdShowArmed()
         std::memcpy(osd + row * FPV_OSD_COLS + col, kBoom, n);
     } else if (state == WarheadState::Armed) {
         // the crosshairs' row: 7 of 16, 6 of NTSC's 13
-        osd[((osdVisibleRows() - 1) / 2) * FPV_OSD_COLS + FPV_OSD_COLS / 2 - 1] = kAimDotGlyph;
+        osd[((rows - 1) / 2) * FPV_OSD_COLS + cols / 2 - 1] = kAimDotGlyph;
     }
 }
 #endif
@@ -691,8 +693,10 @@ extern "C" FPV_API fpv_result fpv_drone_tick(fpv_drone *d, float frameDt, fpv_fr
 
     memcpy(f.osd, cur.osd.data(), sizeof(f.osd));
     f.osd_revision = cur.osdRevision;
+    f.osd_cols = cur.osdCols;
+    f.osd_rows = cur.osdRows;
 #if defined(LIBFPV_KAMIKAZE)
-    if (cur.active && L.settings.kamikazeOsd) warheadOsd(f.osd, cur.warhead.state);
+    if (cur.active && L.settings.kamikazeOsd) warheadOsd(f.osd, (int)f.osd_cols, (int)f.osd_rows, cur.warhead.state);
     // Betaflight's revision cannot see the cleared grid: count changes here
     if (memcmp(L.kamikazeOsd, f.osd, sizeof(f.osd)) != 0) {
         memcpy(L.kamikazeOsd, f.osd, sizeof(f.osd));

@@ -201,6 +201,16 @@ FPV_API fpv_result fpv_texture_get(uint64_t id, fpv_texture *out) {
     return setError(FPV_ERROR_NOT_FOUND, "unknown texture id %llu", (unsigned long long)id);
 }
 
+// The canvas to draw: an HD one as Betaflight wrote it, else the analog
+// chip's 30 columns and the rows the video system shows.
+static void osdGrid(const fpv_frame *frame, fpv_osd_style style, int &cols, int &rows) {
+    cols = (int)frame->osd_cols;
+    rows = (int)frame->osd_rows;
+    if (OsdRenderer::hdCanvas(cols) && rows > 0) return;
+    cols = FPV_OSD_SD_COLS;
+    rows = style == FPV_OSD_STYLE_HD ? FPV_OSD_SD_ROWS : osdVisibleRows();
+}
+
 FPV_API const fpv_draw_data *fpv_osd_draw_data(const fpv_frame *frame, float width, float height,
                                               fpv_osd_style style) {
     Lib &L = lib();
@@ -209,8 +219,9 @@ FPV_API const fpv_draw_data *fpv_osd_draw_data(const fpv_frame *frame, float wid
         setError(FPV_ERROR_INVALID_ARGUMENT, "frame and a positive size are required");
         return nullptr;
     }
-    return osdRenderer().drawData(frame->osd, width, height, style,
-                                  style == FPV_OSD_STYLE_HD ? FPV_OSD_ROWS : osdVisibleRows(), osdNtscLines());
+    int cols, rows;
+    osdGrid(frame, style, cols, rows);
+    return osdRenderer().drawData(frame->osd, width, height, style, cols, rows, osdNtscLines());
 }
 
 FPV_API fpv_result fpv_osd_render_rgba(const fpv_frame *frame, uint8_t *rgba, uint32_t width, uint32_t height,
@@ -220,8 +231,9 @@ FPV_API fpv_result fpv_osd_render_rgba(const fpv_frame *frame, uint8_t *rgba, ui
     if (!frame || !rgba || !width || !height) return setError(FPV_ERROR_INVALID_ARGUMENT, "frame, buffer and size required");
     if (stride == 0) stride = width * 4;
     if (stride < width * 4) return setError(FPV_ERROR_INVALID_ARGUMENT, "stride smaller than width * 4");
-    osdRenderer().rasterize(frame->osd, rgba, width, height, stride, style,
-                            style == FPV_OSD_STYLE_HD ? FPV_OSD_ROWS : osdVisibleRows(), osdNtscLines());
+    int cols, rows;
+    osdGrid(frame, style, cols, rows);
+    osdRenderer().rasterize(frame->osd, rgba, width, height, stride, style, cols, rows, osdNtscLines());
     return FPV_OK;
 }
 

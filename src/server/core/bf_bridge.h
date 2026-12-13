@@ -77,6 +77,11 @@ void bfb_osd_set_host_message(int index, const char *text);
 /* Aim mode: the crosshairs and the artificial horizon elements are not
  * drawn; libfpv draws its own aiming dot over the OSD. */
 void bfb_osd_set_aim_dot(int on);
+/* The HD canvas the goggles announce, taken at the next boot with the HD
+ * video system (on a real quad over MSP displayport). */
+void bfb_osd_set_hd_canvas(int cols, int rows);
+/* The canvas Betaflight draws on now (30 x 16 analog, NTSC 30 x 13). */
+void bfb_osd_canvas(int *cols, int *rows);
 /* Calibration, RX recovery or boot grace still pending. */
 int bfb_settling(void);
 

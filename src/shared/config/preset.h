@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "fpv_math.h"
+#include "config/bf_config.h"
 #include "config/physics.h"
 
 namespace fpv {
@@ -47,7 +48,13 @@ struct VtxSettings {
     float fps = 60.0f;
     bool freezes = false;        // DJI / Walksnail hold the frame; HDZero breaks up
     float sensitivityDbm = -95.0f;
+    // The HD OSD canvas the goggles announce to Betaflight ("osdCanvas":
+    // [columns, rows]), 0 x 0 = none: Betaflight draws the analog 30 x 16.
+    int osdCols = 0, osdRows = 0;
 };
+
+// DJI's and Walksnail's HD OSD canvas, the default of a "digital" vtx.
+constexpr int kHdOsdCols = 53, kHdOsdRows = 20;
 
 // The FPV camera's near plane, metres (fpv_frame.camera.near_plane).
 constexpr float kFpvCameraNear = 0.01f;
@@ -103,6 +110,9 @@ struct DronePreset {
 // An analog NTSC camera whose preset asks for 13 OSD rows (`osdRows`):
 // Betaflight's video system is NTSC and its OSD shows 13 rows instead of 16.
 bool presetNtsc(const DronePreset &p);
+// Betaflight's video system for the quad: HD with its vtx's OSD canvas
+// (DJI, Walksnail), NTSC as presetNtsc(), else PAL.
+BfVideo presetVideoSystem(const DronePreset &p);
 
 // Makes the canopy keep the FPV camera's lens kCameraClearance inside the
 // collision shape: an automatic canopy is centred on the lens, a too small

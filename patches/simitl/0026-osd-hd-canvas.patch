@@ -1,0 +1,239 @@
+diff --git a/extern/betaflightext/src/main/io/displayport_fake.c b/extern/betaflightext/src/main/io/displayport_fake.c
+index abeba60..1f10003 100644
+--- a/extern/betaflightext/src/main/io/displayport_fake.c
++++ b/extern/betaflightext/src/main/io/displayport_fake.c
+@@ -6,6 +6,7 @@
+ #include "displayport_fake.h"
+ #include "drivers/display.h"
+ #include "drivers/osd.h"
++#include "osd/osd.h"
+ #include "common/utils.h"
+ #include "pg/vcd.h"
+ 
+@@ -22,9 +23,14 @@ static uint8_t osdBackground[VIDEO_LINES][CHARS_PER_LINE];
+ static uint8_t currentLayer = 0;
+ 
+ // The rows the video system shows, as the OSD chip does: NTSC's 13 (the
+-// buffers keep 16, the rest stays blank), PAL's and the rest 16. Betaflight
+-// moves elements below the last row up to it (osdInit).
+-static uint8_t displayRows = VIDEO_LINES;
++// buffers keep 16, the rest stays blank), PAL's and the rest 16. HD: the
++// canvas the goggles announce (53 x 20 for DJI and Walksnail), as the MSP
++// displayport takes it. Betaflight moves elements outside the canvas onto
++// its edge (osdInit) and keeps osd_canvas_* in step with it.
++uint8_t osdScreenRows = SD_VIDEO_LINES;
++uint8_t osdScreenCols = SD_CHARS_PER_LINE;
++uint8_t osdHdCanvasCols = OSD_HD_COLS;
++uint8_t osdHdCanvasRows = OSD_HD_ROWS;
+ 
+ static displayPort_t fakeDisplayPort;
+ 
+@@ -50,16 +56,16 @@ static int clearScreen(displayPort_t *displayPort, displayClearOption_e options)
+     UNUSED(options);
+     //printf("clearScreen\n");
+ 
+-    memset(osdBackBuffer, 0, 16 * 30);
+-    //memset(osdForeground, 0, 16 * 30);
+-    //memset(osdBackground, 0, 16 * 30);
++    memset(osdBackBuffer, 0, sizeof(osdScreen));
++    //memset(osdForeground, 0, sizeof(osdScreen));
++    //memset(osdBackground, 0, sizeof(osdScreen));
+ 
+     switch(currentLayer){
+       case 0:
+-        memset(osdForeground, 0, 16 * 30);
++        memset(osdForeground, 0, sizeof(osdScreen));
+         break;
+       case 1:
+-        memset(osdBackground, 0, 16 * 30);
++        memset(osdBackground, 0, sizeof(osdScreen));
+         break;
+     }
+ 
+@@ -73,13 +79,13 @@ static bool drawScreen(displayPort_t *displayPort) {
+     // copies onto the foreground at the start of each normal OSD frame;
+     // compositing it here too would keep the static element text on top of
+     // the stats screen, the ARMED message and the CMS menus.
+-    memcpy(osdScreen, osdForeground, 16 * 30);
++    memcpy(osdScreen, osdForeground, sizeof(osdScreen));
+     return false;
+ }
+ 
+ static int screenSize(const displayPort_t *displayPort) {
+     UNUSED(displayPort);
+-    return 480;
++    return osdScreenCols * osdScreenRows;
+ }
+ 
+ static int writeSys (displayPort_t *displayPort, uint8_t x, uint8_t y, displayPortSystemElement_e systemElement){
+@@ -101,8 +107,8 @@ static int writeString(displayPort_t *displayPort, uint8_t x, uint8_t y, uint8_t
+     }
+ 
+     //printf("%d, %d: %s\n", x, y, s);
+-    if (y < VIDEO_LINES) {
+-        for (int i = 0; s[i] && x + i < CHARS_PER_LINE; i++) {
++    if (y < osdScreenRows) {
++        for (int i = 0; s[i] && x + i < osdScreenCols; i++) {
+             //osdBackBuffer[y][x + i] = s[i];
+             targetBuffer[(y * CHARS_PER_LINE) + (x + i)] = s[i];
+             //printf("%d, %d: %d\n", x, y, s[i]);
+@@ -125,7 +131,7 @@ static int writeChar(displayPort_t *displayPort, uint8_t x, uint8_t y, uint8_t a
+         break;
+     }
+ 
+-    if (x < CHARS_PER_LINE && y < VIDEO_LINES) {
++    if (x < osdScreenCols && y < osdScreenRows) {
+         //osdBackBuffer[y][x] = c;
+         targetBuffer[(y * CHARS_PER_LINE) +  x] = c;
+     }
+@@ -143,8 +149,8 @@ static bool isSynced(const displayPort_t *displayPort) {
+ }
+ 
+ static void resync(displayPort_t *displayPort) {
+-    displayPort->rows = displayRows;
+-    displayPort->cols = CHARS_PER_LINE;
++    displayPort->rows = osdScreenRows;
++    displayPort->cols = osdScreenCols;
+ }
+ 
+ static int heartbeat(displayPort_t *displayPort) {
+@@ -186,12 +192,12 @@ static bool layerCopy(displayPort_t *displayPort, displayPortLayer_e destLayer,
+  
+   if((sourceLayer == DISPLAYPORT_LAYER_FOREGROUND) && (destLayer == DISPLAYPORT_LAYER_BACKGROUND)){
+     //     background  <---  foreground
+-    memcpy(osdBackground, osdForeground, 16 * 30);
++    memcpy(osdBackground, osdForeground, sizeof(osdScreen));
+     return true;
+   }
+   else if((sourceLayer == DISPLAYPORT_LAYER_BACKGROUND) && (destLayer == DISPLAYPORT_LAYER_FOREGROUND)){
+     //     foreground  <---  background
+-    memcpy(osdForeground, osdBackground, 16 * 30);
++    memcpy(osdForeground, osdBackground, sizeof(osdScreen));
+     return true;
+   }
+ 
+@@ -216,10 +222,10 @@ static void setBackgroundType(displayPort_t *displayPort, displayPortBackground_
+ /*
+   switch(currentLayer){
+     case 1:
+-      memset(osdForeground, 0, 16 * 30);
++      memset(osdForeground, 0, sizeof(osdScreen));
+       break;
+     case 0:
+-      memset(osdBackground, 0, 16 * 30);
++      memset(osdBackground, 0, sizeof(osdScreen));
+       break;
+   }
+ */
+@@ -256,7 +262,20 @@ struct vcdProfile_s;
+ //displayPort_t *max7456DisplayPortInit(const struct vcdProfile_s *vcdProfile) {
+ 
+ bool max7456DisplayPortInit(const vcdProfile_t *vcdProfile, displayPort_t **displayPort) {
+-    displayRows = vcdProfile && vcdProfile->video_system == VIDEO_SYSTEM_NTSC ? 13 : VIDEO_LINES;
++    const uint8_t system = vcdProfile ? vcdProfile->video_system : VIDEO_SYSTEM_PAL;
++    if (system == VIDEO_SYSTEM_HD) {
++        const uint8_t cols = osdHdCanvasCols, rows = osdHdCanvasRows;
++        osdScreenCols = cols >= SD_CHARS_PER_LINE && cols <= CHARS_PER_LINE ? cols : OSD_HD_COLS;
++        osdScreenRows = rows >= SD_VIDEO_LINES && rows <= VIDEO_LINES ? rows : OSD_HD_ROWS;
++    } else {
++        osdScreenCols = SD_CHARS_PER_LINE;
++        osdScreenRows = system == VIDEO_SYSTEM_NTSC ? 13 : SD_VIDEO_LINES;
++    }
++    // a canvas of another size leaves no characters of the old one behind
++    memset(osdBackBuffer, 0, sizeof(osdBackBuffer));
++    memset(osdForeground, 0, sizeof(osdForeground));
++    memset(osdBackground, 0, sizeof(osdBackground));
++    memset(osdScreen, 0, sizeof(osdScreen));
+ 
+     //printf("display init\n");
+     displayInit(&fakeDisplayPort, &fakeDispVTable, DISPLAYPORT_DEVICE_TYPE_MSP);
+diff --git a/extern/betaflightext/src/main/io/displayport_fake.h b/extern/betaflightext/src/main/io/displayport_fake.h
+index 3c34f5c..22f5f91 100644
+--- a/extern/betaflightext/src/main/io/displayport_fake.h
++++ b/extern/betaflightext/src/main/io/displayport_fake.h
+@@ -2,6 +2,17 @@
+ 
+ #include <stdint.h>
+ 
+-#define CHARS_PER_LINE 30
+-#define VIDEO_LINES 16
++// The buffers hold the largest canvas, the HD one of DJI and Walksnail
++// (53 x 20). An analog OSD chip uses the top left 30 x 16 of it.
++#define CHARS_PER_LINE 53
++#define VIDEO_LINES 20
++#define SD_CHARS_PER_LINE 30
++#define SD_VIDEO_LINES 16
+ extern uint8_t osdScreen[VIDEO_LINES][CHARS_PER_LINE];
++// The canvas Betaflight draws on: 30 x 16 (30 x 13 on NTSC) for an analog
++// video system, the HD canvas below for HD.
++extern uint8_t osdScreenCols, osdScreenRows;
++// The HD canvas the goggles announce (MSP displayport, MSP_SET_OSD_CANVAS on
++// a real quad), taken at the next boot with vcd_video_system = HD: DJI's and
++// Walksnail's 53 x 20 by default. The host sets it for its video system.
++extern uint8_t osdHdCanvasCols, osdHdCanvasRows;
+diff --git a/extern/betaflightext/src/main/target/simITL/target.h b/extern/betaflightext/src/main/target/simITL/target.h
+index cdaa7d6..37aed50 100644
+--- a/extern/betaflightext/src/main/target/simITL/target.h
++++ b/extern/betaflightext/src/main/target/simITL/target.h
+@@ -139,6 +139,9 @@ extern char* EEPROM_FILENAME;
+ // #undef USE_OSD
+ #define USE_OSD
+ #define USE_OSD_SD
++// libfpv: the HD canvas (53 x 20) for DJI and Walksnail video systems
++// (vcd_video_system = HD); the fake displayport draws both
++#define USE_OSD_HD
+ #define USE_CMS
+ #define USE_MSP_DISPLAYPORT
+ #define USE_OSD_OVER_MSP_DISPLAYPORT
+diff --git a/src/network/packets.h b/src/network/packets.h
+index c159fa0..5c507d8 100644
+--- a/src/network/packets.h
++++ b/src/network/packets.h
+@@ -199,7 +199,11 @@ struct StateOutput{
+   // beeper on (1) / off (0)
+   uint8_t beep = 0U;
+ 
+-  uint8_t osd[16*30] {};
++  // Betaflight's OSD, row major, 53 characters per row (the HD canvas);
++  // osdCols x osdRows of it are the canvas Betaflight draws on
++  uint8_t osd[20*53] {};
++  uint8_t osdCols = 30;
++  uint8_t osdRows = 16;
+ };
+ 
+ #endif
+\ No newline at end of file
+diff --git a/src/sim/bf.cpp b/src/sim/bf.cpp
+index 37d81ba..7e2817a 100644
+--- a/src/sim/bf.cpp
++++ b/src/sim/bf.cpp
+@@ -138,12 +138,15 @@ namespace SimITL{
+     }
+ 
+     void updateOsd(SimState& simState){
+-      bool osdChanged = false;
++      // row major with the largest canvas' stride (CHARS_PER_LINE): an
++      // analog canvas fills the top left 30 x 16, HD e.g. all 53 x 20
+       for (int y = 0; y < VIDEO_LINES; y++) {
+         for (int x = 0; x < CHARS_PER_LINE; x++) {
+           simState.stateOutput.osd[y * CHARS_PER_LINE + x] = BF::osdScreen[y][x];
+         }
+       }
++      simState.stateOutput.osdCols = BF::osdScreenCols;
++      simState.stateOutput.osdRows = BF::osdScreenRows;
+     }
+ 
+     bool update(uint64_t dt, SimState& simState){
+diff --git a/src/sim/sim.h b/src/sim/sim.h
+index b2752bb..47fe065 100644
+--- a/src/sim/sim.h
++++ b/src/sim/sim.h
+@@ -112,7 +112,7 @@ namespace SimITL{
+     bool networkingInitialized = false;
+ 
+     // osd string to check for updates
+-    uint8_t osd[16*30] {};
++    uint8_t osd[20*53] {};
+ 
+     // copies data to the type struct...
+     template <typename T, size_t buff_size>

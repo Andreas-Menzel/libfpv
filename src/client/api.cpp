@@ -201,7 +201,7 @@ static int findPreset(const std::string &key) {
 
 CliResult runCli(const std::string &script, std::string &output) { return lib().server->cli(script, output); }
 
-int osdVisibleRows() { return presetNtsc(currentPreset()) ? 13 : FPV_OSD_ROWS; }
+int osdVisibleRows() { return presetNtsc(currentPreset()) ? 13 : FPV_OSD_SD_ROWS; }
 
 bool osdNtscLines() {
     const DronePreset &p = currentPreset();
@@ -1282,7 +1282,7 @@ FPV_API fpv_result fpv_cli_exec(const char *commands, char **outOutput) {
     REQUIRE_INIT();
     if (outOutput) *outOutput = nullptr;
     if (!commands) return setError(FPV_ERROR_INVALID_ARGUMENT, "commands is NULL");
-    CliFilterResult f = filterCliCommands(commands, presetNtsc(currentPreset()));
+    CliFilterResult f = filterCliCommands(commands, presetVideoSystem(currentPreset()));
     std::string output;
     for (auto &r : f.refused) output += "# refused: " + r + "\n";
     std::string cliOut;
@@ -1298,7 +1298,7 @@ FPV_API fpv_result fpv_import_betaflight_diff(const char *diff, char **outReport
     REQUIRE_INIT();
     if (outReport) *outReport = nullptr;
     if (!diff) return setError(FPV_ERROR_INVALID_ARGUMENT, "diff_text is NULL");
-    DiffImport imp = buildDiffImport(diff, presetNtsc(currentPreset()));
+    DiffImport imp = buildDiffImport(diff, presetVideoSystem(currentPreset()));
     if (imp.applied.empty() && imp.skipped.empty())
         return setError(FPV_ERROR_PARSE, "no Betaflight CLI lines found (expected the output of `diff all`)");
     if (L.droneExists) {

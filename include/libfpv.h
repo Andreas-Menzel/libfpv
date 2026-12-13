@@ -65,7 +65,7 @@
     LIBFPV_STRINGIFY(LIBFPV_VERSION_MAJOR) "." LIBFPV_STRINGIFY(              \
         LIBFPV_VERSION_MINOR) "." LIBFPV_STRINGIFY(LIBFPV_VERSION_PATCH)
 /* Bumped on any incompatible ABI change. Compare with fpv_abi_version(). */
-#define LIBFPV_ABI_VERSION 1
+#define LIBFPV_ABI_VERSION 2
 
 #if defined(_WIN32)
 #  if defined(LIBFPV_BUILD)
@@ -550,8 +550,15 @@ typedef struct fpv_impact {
 #define FPV_IMPACT_CARGO (-2)
 
 #define FPV_MAX_IMPACTS 16
-#define FPV_OSD_ROWS 16
-#define FPV_OSD_COLS 30
+/* fpv_frame.osd holds the largest Betaflight canvas, the HD one of DJI and
+ * Walksnail goggles (53 x 20); FPV_OSD_COLS is its row stride. Betaflight
+ * draws on fpv_frame.osd_cols x osd_rows of it: the analog OSD chip's
+ * 30 x 16 (FPV_OSD_SD_COLS x FPV_OSD_SD_ROWS) in the top left corner, or
+ * the HD canvas. */
+#define FPV_OSD_ROWS 20
+#define FPV_OSD_COLS 53
+#define FPV_OSD_SD_ROWS 16
+#define FPV_OSD_SD_COLS 30
 #if defined(LIBFPV_KAMIKAZE)
 /* AETR + AUX1..AUX8 (AUX7 bomb arm, AUX8 explode) */
 #define FPV_CHANNEL_COUNT 12
@@ -669,7 +676,7 @@ typedef struct fpv_video_feed {
     float display_aspect;
     /* Analog: the OSD rows the picture shows. 13 when Betaflight's video
      * system is NTSC (the chip's own grid, as a DVR records it), else 16
-     * (FPV_OSD_ROWS): on NTSC's 240 lines the 16 rows are scaled to fit.
+     * (FPV_OSD_SD_ROWS): on NTSC's 240 lines the 16 rows are scaled to fit.
      * 0 from a libfpv older than this field (check struct_size): 13 on NTSC,
      * 16 on PAL. */
     uint32_t osd_rows;
@@ -702,10 +709,18 @@ typedef struct fpv_frame {
     uint32_t impact_count;     /* impacts since the previous tick */
     fpv_impact impacts[FPV_MAX_IMPACTS];
 
-    /* Betaflight OSD, row major, character codes of the Betaflight font.
-     * osd_revision changes whenever any character changes. */
+    /* Betaflight OSD, row major with a stride of FPV_OSD_COLS, character
+     * codes of the Betaflight font. osd_revision changes whenever any
+     * character changes. */
     uint8_t osd[FPV_OSD_ROWS * FPV_OSD_COLS];
     uint32_t osd_revision;
+    /* The canvas Betaflight draws on, the top left osd_cols x osd_rows of
+     * osd: 30 x 16 for an analog video system (NTSC shows its first 13
+     * rows, video_feed.osd_rows), the canvas the goggles announce for HD
+     * (Betaflight's vcd_video_system = HD; 53 x 20 for DJI and Walksnail,
+     * the vtx preset's "osdCanvas"). */
+    uint32_t osd_cols;
+    uint32_t osd_rows;
 
     /* Radio channels as Betaflight sees them, AETR + AUX1..6, -1..1:
      * AUX1 arm, AUX2 angle, AUX3 beeper, AUX4 turtle, AUX5 air mode,

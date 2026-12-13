@@ -19,16 +19,23 @@ public:
     bool ok() const { return m_ok; }
     const std::vector<uint8_t> &atlas() const { return m_atlas; }
 
-    // rows: the grid rows the video shows (13 when Betaflight's video system
-    // is NTSC, else FPV_OSD_ROWS); ntscLines: an analog NTSC camera, whose 240
-    // lines take all 16 rows scaled to fit
-    const fpv_draw_data *drawData(const uint8_t *osd, float width, float height, int style, int rows = FPV_OSD_ROWS,
-                                  bool ntscLines = false);
+    // osd: row major with a stride of FPV_OSD_COLS. cols x rows: the canvas
+    // the video shows, the analog chip's 30 x 16 (13 rows when Betaflight's
+    // video system is NTSC) or an HD canvas (wider than 30 columns, e.g.
+    // DJI's 53 x 20); ntscLines: an analog NTSC camera, whose 240 lines take
+    // all 16 rows scaled to fit
+    const fpv_draw_data *drawData(const uint8_t *osd, float width, float height, int style,
+                                  int cols = FPV_OSD_SD_COLS, int rows = FPV_OSD_SD_ROWS, bool ntscLines = false);
     void rasterize(const uint8_t *osd, uint8_t *rgba, uint32_t width, uint32_t height, uint32_t stride, int style,
-                   int rows = FPV_OSD_ROWS, bool ntscLines = false);
+                   int cols = FPV_OSD_SD_COLS, int rows = FPV_OSD_SD_ROWS, bool ntscLines = false);
 
-    // Viewport of the OSD grid inside a width x height target.
-    static void viewport(float width, float height, int style, float &x, float &y, float &w, float &h);
+    // Viewport of the OSD grid inside a width x height target: 16:9 for the
+    // HD style or an HD canvas, else 4:3.
+    static void viewport(float width, float height, int style, float &x, float &y, float &w, float &h,
+                         bool hdCanvas = false);
+    // An HD canvas (Betaflight's vcd_video_system = HD): more columns than
+    // the analog chip's 30.
+    static bool hdCanvas(int cols) { return cols > FPV_OSD_SD_COLS; }
 
 private:
     bool m_ok = false;

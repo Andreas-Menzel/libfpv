@@ -255,7 +255,7 @@ void saveSettings();
 // Preset handling, called with the API mutex held.
 const DronePreset &currentPreset();
 // The OSD rows the current quad's video shows (13 when its camera preset asks
-// for NTSC's 13 rows, else FPV_OSD_ROWS).
+// for NTSC's 13 rows, else FPV_OSD_SD_ROWS) on the analog canvas.
 int osdVisibleRows();
 // The current quad has an analog NTSC camera: 240 lines a field.
 bool osdNtscLines();
