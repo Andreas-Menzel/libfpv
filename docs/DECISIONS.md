@@ -1081,6 +1081,17 @@ the analog grid is its top left 30×16 (`FPV_OSD_SD_COLS`/`_ROWS`).
 `fpv_osd_draw_data` draws an HD canvas over the whole 16:9 viewport,
 `cols` by `rows` cells, in either style's font.
 
+**The lens belongs to the camera model (2026-12).** A camera file in
+`presets/camera` may give its own lens: `fovYDeg` (the rendered vertical
+FOV) with `k1`, `k2` and `zoom`, the same Brown-Conrady terms the frame
+hands the host. Such a lens is used as given; the player's fisheye and FOV
+settings shape only cameras without one (`CameraSettings::ownLens`; the
+quad's camera object can still set the same keys and wins). Reason: the
+DVR of a DJI O4 Pro, measured against the 4K recording's calibration
+(OpenCV fisheye, rms 0.3 deg after the fit), shows 77 deg vertical and
+123 deg horizontal in 16:9; the default 100 deg with fisheye 0.5 drew the
+centre 1.5 times too small, and the flight felt too fast.
+
 **Three OSD profiles (2026-11).** SimITL's target built Betaflight with
 one OSD profile, so a real quad's diff with elements in profiles 2 and 3
 lost them and `osd_profile` did not exist. It now has three (SimITL patch

@@ -623,7 +623,7 @@ extern "C" FPV_API fpv_result fpv_drone_tick(fpv_drone *d, float frameDt, fpv_fr
     // --- cameras ---------------------------------------------------------------
     const DronePreset &p = currentPreset();
     float tilt = (L.settings.cameraUptilt >= 0 ? L.settings.cameraUptilt : p.camera.uptiltDeg) * kPi / 180.0f;
-    float fov = L.settings.cameraFov > 0 ? L.settings.cameraFov : p.camera.fovYDeg;
+    float fov = L.settings.cameraFov > 0 && !p.camera.ownLens ? L.settings.cameraFov : p.camera.fovYDeg;
     Vec3 camPos = pos + rotate(rot, p.camera.offset);
     Vec3 camFwd = rotate(rot, {0, std::sin(tilt), std::cos(tilt)});
     Vec3 camUp = rotate(rot, {0, std::cos(tilt), -std::sin(tilt)});
@@ -647,7 +647,9 @@ extern "C" FPV_API fpv_result fpv_drone_tick(fpv_drone *d, float frameDt, fpv_fr
     float k1 = p.camera.k1, k2 = p.camera.k2, zoom = p.camera.zoom;
     bool lens = !(L.config.flags & FPV_INIT_NO_LENS_DISTORTION);
     if (!lens) k1 = k2 = 0, zoom = 1;
-    if (lens && L.settings.cameraFisheye > 0) {
+    // A camera with its own lens (measured on the real one) keeps it: the
+    // fisheye and FOV settings shape only the cameras without.
+    if (lens && !p.camera.ownLens && L.settings.cameraFisheye > 0) {
         // Barrel lens filling the whole frame: the corners (r = 1) sample
         // the corners of the rendered image, so there are no black borders.
         float s = std::min(L.settings.cameraFisheye, 1.0f);

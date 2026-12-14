@@ -2506,6 +2506,49 @@ void testOsdProfiles() {
     s.destroy();
 }
 
+// A camera model with its own lens (measured on the real camera) keeps it:
+// the frame's camera has the model's FOV and distortion, whatever the
+// player's fisheye setting (default 0.5) would make of a camera without.
+void testCameraModelLens() {
+    namespace fs = std::filesystem;
+    fpv_global_terminate();
+    {
+        fs::path root = fs::path(g_dataDir) / "presets";
+        std::ofstream(root / "camera" / "test-lens-cam.json")
+            << R"({"version": 0, "name": "Test lens camera", "fileName": "test-lens-cam", "type": "analog",
+                  "aspect": "16:9", "fovYDeg": 101.5, "k1": 0.077, "k2": 0.538, "zoom": 1.615})";
+        std::ifstream in(root / "quad" / "freestyler-5.json");
+        std::string json((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        const std::string cam = "\"model\": \"Caddx Ratel 2\"", name = "\"fileName\": \"freestyler-5\"";
+        size_t ci = json.find(cam), ni = json.find(name);
+        CHECK(ci != std::string::npos && ni != std::string::npos, "freestyler preset found");
+        if (ci == std::string::npos || ni == std::string::npos) return;
+        json.replace(ci, cam.size(), "\"model\": \"Test lens camera\"");
+        ni = json.find(name);
+        json.replace(ni, name.size(), "\"fileName\": \"freestyler-5-lens\"");
+        size_t title = json.find("\"name\": \"Freestyler");
+        json.insert(title + std::strlen("\"name\": \""), "Lens ");
+        std::ofstream(root / "quad" / "freestyler-5-lens.json") << json;
+    }
+    if (!init(fpv_coords_preset(FPV_COORDS_Y_UP_RIGHT_HANDED, 1))) return;
+    loadWorld(makeLevel(Host(fpv_coords_preset(FPV_COORDS_Y_UP_RIGHT_HANDED, 1)), 100, 0));
+    Session s;
+    float p[3] = {0, 0.1f, 0};
+    s.spawn(p, "freestyler-5-lens");
+    s.run(0.5f);
+    const fpv_camera &c = s.f.camera;
+    CHECK(std::fabs(c.fov_y_degrees - 101.5f) < 0.01f, "the model's FOV: %.2f", c.fov_y_degrees);
+    CHECK(std::fabs(c.distortion_k1 - 0.077f) < 1e-4f && std::fabs(c.distortion_k2 - 0.538f) < 1e-4f &&
+              std::fabs(c.distortion_zoom - 1.615f) < 1e-4f,
+          "the model's lens: k1 %.3f k2 %.3f zoom %.3f", c.distortion_k1, c.distortion_k2, c.distortion_zoom);
+    // a camera without its own lens still gets the fisheye setting's
+    CHECK(fpv_drone_set_preset(s.drone, "freestyler-5") == FPV_OK, "preset without a lens: %s", fpv_last_error());
+    s.run(0.5f);
+    CHECK(std::fabs(s.f.camera.distortion_k1 - 0.275f) < 1e-3f && s.f.camera.fov_y_degrees > 100.5f,
+          "fisheye 0.5 on the other camera: k1 %.3f fov %.1f", s.f.camera.distortion_k1, s.f.camera.fov_y_degrees);
+    s.destroy();
+}
+
 // A DJI or Walksnail vtx gives Betaflight the HD canvas (vcd_video_system =
 // HD, 53 x 20, as the goggles announce it over MSP displayport): Betaflight
 // draws on all of it, libfpv's HD layout uses its corners (columns past 31
@@ -4285,6 +4328,7 @@ int main(int argc, char **argv) {
         {"osd_audio_overlay", testOsdAudioOverlay},
         {"osd_refresh", testOsdRefresh},
         {"osd_hd_canvas", testOsdHdCanvas},
+        {"camera_model_lens", testCameraModelLens},
         {"sim_options", testSimOptions},
         {"pilot_config", testPilotConfig},
         {"video_host_raycast", testVideoHostRaycast},

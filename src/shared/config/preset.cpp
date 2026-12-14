@@ -260,6 +260,12 @@ DronePreset loadPresetFile(const std::string &quadJsonPath) {
                 p.camera.system = str(m, "system", "NTSC") == "PAL" ? FPV_VIDEO_PAL : FPV_VIDEO_NTSC;
                 p.camera.osdRows = (int)num(m, "osdRows", (float)p.camera.osdRows);
                 p.camera.sharpening = num(m, "sharpening", p.camera.sharpening);
+                // the lens belongs to the camera model
+                p.camera.fovYDeg = num(m, "fovYDeg", p.camera.fovYDeg);
+                p.camera.k1 = num(m, "k1", p.camera.k1);
+                p.camera.k2 = num(m, "k2", p.camera.k2);
+                p.camera.zoom = num(m, "zoom", p.camera.zoom);
+                if (m.contains("k1") || m.contains("k2") || m.contains("zoom")) p.camera.ownLens = true;
                 // a digital camera sets the mode it streams in
                 if (p.vtx.digital) {
                     p.vtx.height = (int)num(m, "height", (float)p.vtx.height);
@@ -278,6 +284,7 @@ DronePreset loadPresetFile(const std::string &quadJsonPath) {
         p.camera.k1 = num(c, "k1", p.camera.k1);
         p.camera.k2 = num(c, "k2", p.camera.k2);
         p.camera.zoom = num(c, "zoom", p.camera.zoom);
+        if (c.contains("k1") || c.contains("k2") || c.contains("zoom")) p.camera.ownLens = true;
         Vec3 off = vec3f(c, "offset", {p.camera.offset.x, p.camera.offset.y, p.camera.offset.z});
         p.camera.offset = {off.x, off.y, off.z};
     }

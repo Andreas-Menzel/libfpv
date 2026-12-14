@@ -22,6 +22,11 @@ struct CameraSettings {
     float k1 = 0.0f, k2 = 0.0f; // Brown-Conrady radial distortion, r = 1 at the corners
                                 // (used when the player turns the fisheye slider off)
     float zoom = 1.0f;
+    // The camera model (or the quad's camera object) gives its own lens
+    // ("k1", "k2" or "zoom", with "fovYDeg" the rendered vertical FOV before
+    // the distortion), e.g. measured on the real camera: it is used as given,
+    // the player's fisheye setting does not reshape it.
+    bool ownLens = false;
     Vec3 offset{0.0f, 0.02f, 0.03f};  // from the centre of mass, metres
     // the camera model (presets/camera, "model" in the quad's camera object)
     std::string model;

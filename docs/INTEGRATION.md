@@ -200,7 +200,9 @@ avoids `sin`, so it gives the same noise on every GPU. Pass
 
 Presets give the parts: a quad's `"camera": {"model": "Caddx Ratel 2"}`
 names a file in `presets/camera` (`tvl`, `aspect` "4:3" or "16:9", `system`
-NTSC or PAL, `sharpening`; a digital camera's `height` and `fps`). The VTX
+NTSC or PAL, `sharpening`; a digital camera's `height` and `fps`; optionally
+its own lens, `fovYDeg` with `k1`, `k2`, `zoom` as in `fpv_camera`, which
+then overrides the player's fisheye and FOV settings). The VTX
 file gives `powerMw`, `powerNoise` (0..1, motor noise reaching the video),
 `minCellVoltage` (brownouts) and, for digital links, `height`, `fps`,
 `freezes`, `sensitivityDbm` and `osdCanvas` (the OSD canvas the goggles
