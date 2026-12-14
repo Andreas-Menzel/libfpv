@@ -3744,8 +3744,9 @@ void testHearingMaterials() {
 
 // The far echo (D31): the drone hidden behind a wall, a cliff 50 m to the
 // side that both the pilot and the drone see. Its echo goes around the
-// wall and comes about 0.25 s after the direct sound: when the motors stop
-// it is still heard, without the cliff only their spin-down is.
+// wall and comes about 0.25 s after the direct sound: when the motor sound
+// is muted at the source (the volume, so no spin-down or Betaflight state
+// is involved) it is still heard; without the cliff only the room's tail is.
 void testHearingFarEcho() {
     Host h(fpv_coords_preset(FPV_COORDS_Y_UP_RIGHT_HANDED, 1));
     World w = makeLevel(h, 300, 0);
@@ -3779,16 +3780,16 @@ void testHearingFarEcho() {
     fpv_set_view(FPV_VIEW_LOS);
     CHECK(fpv_audio_configure(48000, 2) == FPV_OK, "audio configure");
     fpv_audio_set_volume(1.0f);
-    fpv_audio_set_beep_volume(0.0f);  // Betaflight's disarm beep would cover the tail
-    // idles 2 s, then disarms: the level before (dB) and 0.2-0.35 s after
+    // idles 2 s, then the motor sound is muted: the level before (dB) and
+    // 0.15-0.30 s after (the direct sound is gone after 0.09 s, the room's
+    // tail has mostly decayed, the echo lasts until 0.33 s)
     auto tail = [&](double &before) {
         s.arm();
+        s.run(1.0f);
         std::vector<float> out, buf(480 * 2);
-        int disarmedAt = -1;
-        for (int i = 0; i < 300; i++) {
-            if (i == 200) s.rc.ch[4] = -1;
+        for (int i = 0; i < 260; i++) {
+            fpv_audio_set_volume(i < 200 ? 1.0f : 0.0f);
             s.run(0.01f);
-            if (i >= 200 && disarmedAt < 0 && !s.armed()) disarmedAt = i;
             fpv_audio_read(buf.data(), 480);
             out.insert(out.end(), buf.begin(), buf.end());
         }
@@ -3797,23 +3798,27 @@ void testHearingFarEcho() {
             for (int k = from * 960; k < to * 960 && k < (int)out.size(); k++) e += (double)out[k] * out[k];
             return 10 * std::log10(e / std::max(1, (to - from) * 960) + 1e-20);
         };
-        CHECK(disarmedAt > 0, "disarmed");
         before = lvl(150, 195);
-        return lvl(disarmedAt + 20, disarmedAt + 35);
+        double after = lvl(215, 230);
+        fpv_audio_set_volume(1.0f);
+        s.rc.ch[4] = -1;  // disarm
+        s.run(0.5f);
+        return after;
     };
     double before, beforeWithout;
     double withCliff = tail(before);
     cliff.flags = FPV_MATERIAL_NO_COLLISION;  // the cliff gone, for the sound
     fpv_material_set(10, &cliff);
     double without = tail(beforeWithout);
-    std::printf("    hidden behind a wall, after the motors stop: %.1f dB with the cliff, %.1f dB without "
+    std::printf("    hidden behind a wall, after the sound stops: %.1f dB with the cliff, %.1f dB without "
                 "(idling %.1f / %.1f dB)\n", withCliff, without, before, beforeWithout);
-    CHECK(withCliff > without + 6.0, "the cliff's echo outlasts the motors (%.1f vs %.1f dB)", withCliff, without);
+    // how much depends on the idle rpm: the direct sound goes through the
+    // wall's low-pass, the echo does not (6-15 dB seen)
+    CHECK(withCliff > without + 4.0, "the cliff's echo outlasts the sound (%.1f vs %.1f dB)", withCliff, without);
     CHECK(withCliff > before - 15.0, "and is loud enough to hear (%.1f dB, idling %.1f dB)", withCliff, before);
     cliff.flags = 0;
     fpv_material_set(10, &cliff);
     fpv_set_view(FPV_VIEW_FPV);
-    fpv_audio_set_beep_volume(0.1f);  // the default
     s.destroy();
 }
 
