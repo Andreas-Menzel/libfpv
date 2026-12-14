@@ -531,7 +531,8 @@ The patch adds `propPitch`, `propDiameter` and `rotorDragFactor` to
   thrust.
 * Prop torque keeps 25 % of its static value at zero thrust, so an
   unloaded prop speeds up the way a real one does.
-* Rotor drag per motor is `F = −c·ω·v_inplane`. It acts at the motor, so
+* Rotor drag per motor is `F = −c·ω·v_inplane` (D43 replaced it with the
+  induced velocity of the prop's actual thrust). It acts at the motor, so
   flying forward also pitches the nose up a little. `c` is
   `rotorDragFactor` times the momentum drag of the air one disc pulls
   through at hover: `c = k·sqrt(ρ·A·Tmax/2)/ω_max`.
@@ -1008,6 +1009,48 @@ game's.
 **Reversing it** means dropping the probe block and the cut loop in
 `refreshRaycastProxies` (frame.cpp) and the `standsAt` checks in
 `CollisionWorld`; the movers are independent of them.
+
+### D43. Rotor drag from the prop's thrust (patch `0027`)
+
+A pilot dived a 5" at zero throttle with air mode: the OSD showed 0 %
+throttle and 30–40 A, and the quad kept accelerating. Headless, the
+Freestyler pointed straight down at zero throttle ran one motor at 100 %
+within 8 s, drew 110 A and pushed itself from 87 to 107 km/h; the Nomade
+tipped over and disarmed. Switching rotor drag off removed it; switching
+off the frame's aero moments or the props' inflow did not.
+
+Cause: D25's rotor drag `F = −c·ω·v_inplane` grows with rpm, whether or
+not the prop makes thrust. In a dive the props idle in an edgewise flow of
+20–30 m/s. A left/right rpm difference then yaws the quad 4–8× harder per
+rpm than the idling props' torque can answer. The yaw I-term winds up, and
+with one motor already at idle air mode can only lift the whole mix, which
+raises the rpm and the drag moment with it.
+
+Decision: rotor drag follows momentum theory with the induced velocity of
+the prop's actual thrust in its airspeed (Glauert):
+`F = −k·ρ·A·v_i·v_inplane`, with `v_i⁴ + v_inplane²·v_i² = (T/2ρA)²`.
+
+* At hover `v_i = sqrt(T/2ρA)`, which is D25's value at static thrust.
+* A prop without thrust (idle, or overrun by its inflow) has almost no
+  rotor drag. The thrust already carries prop damage, so the separate
+  damage factor is gone.
+* At speed `v_i` falls, so the drag grows less than linearly. With D25's
+  `k` the coast from 40 to 20 km/h got 25 % longer (Freestyler 1.28 →
+  1.60 s). `k` was raised until each calibrated preset coasts as before:
+  0.85 for open props (also the JSON default), 1.4 for ducted whoops. The
+  hover value is then 0.64 s⁻¹ mass-normalised on the Freestyler, above
+  Faessler's 0.39–0.54; their linear fit averages over speed, and a
+  Glauert curve that matches their coast sits above it at hover.
+
+| Measurement (`flight_realism`) | Freestyler before → after | Air65 II | Nomade 7" |
+|---|---|---|---|
+| Coast 40 → 20 km/h | 1.28 → 1.25 s | 0.46 → 0.46 s | 1.24 → 1.23 s |
+| Top speed, level | 125 → 130 km/h | 56 → 56 km/h | 109 → 110 km/h |
+
+`zero_throttle_dive` dives all three for 10 s: the motors stay below 30 %
+(measured 13–20 %), the attitude holds, the speed settles (Freestyler
+93 km/h). Reversing: restore D25's formula and `k`; the dive test then
+fails.
 
 ## Presentation
 

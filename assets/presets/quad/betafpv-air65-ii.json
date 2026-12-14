@@ -10,7 +10,7 @@
         "z": 0.0022
     },
     "frameDragConstant": 1.2,
-    "rotorDragFactor": 1.0,
+    "rotorDragFactor": 1.4,
     "ductThrustGain": 0.3,
     "electronicsPower": 2.0,
     "mass": 0.0111,
