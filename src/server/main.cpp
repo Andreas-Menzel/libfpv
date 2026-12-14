@@ -261,6 +261,12 @@ bool dispatch(SimServer &server, LoopbackSocket &s, uint16_t op, const std::stri
         if (wire::unpack(r, set, home)) server.setHome(set, home);
         return true;
     }
+    case wire::kSetGpsOrigin: {
+        double lat = 0, lon = 0;
+        float alt = 0;
+        if (wire::unpack(r, lat, lon, alt)) server.setGpsOrigin(lat, lon, alt);
+        return true;
+    }
     case wire::kSetWind: {
         WindState w;
         if (wire::unpack(r, w)) server.setWind(w);

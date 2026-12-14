@@ -2054,8 +2054,8 @@ timer and GPS Rescue.
   internal +Z (host forward) as north and +X (host right) as east. At the
   equator a degree of latitude and of longitude have the same length
   (`EARTH_ANGLE_TO_CM`), so Betaflight's distance and bearing maths gives
-  exact metres. Latitude, longitude and plus code are therefore
-  meaningless and not supported.
+  exact metres. Latitude, longitude and plus code mean nothing there; a
+  host with a real place moves the patch (D42).
 * Home is Betaflight's own (where the drone arms) until the host calls
   `fpv_gps_set_home`. The host's home is re-applied after every step,
   because arming moves it. When the arming point replaced it, the
@@ -2085,6 +2085,39 @@ four times per step brought every task to its rate, but it changes
 Betaflight's timing everywhere (RX then ran at 8 kHz) and was not
 evaluated beyond that, so it was not kept. Patch 0005 fixes the part that
 was wrong rather than late.
+
+### D42. GPS origin on earth (`fpv_gps_set_origin`)
+
+Games with real places (photo scans flown with a real quad) want the OSD's
+latitude and longitude to match the pilot's own recordings at the same
+spot.
+
+* The host gives the latitude, longitude and altitude of its origin. The
+  local frame stays a flat patch, now around that point: a degree of
+  latitude is `EARTH_ANGLE_TO_CM` long, a degree of longitude that times
+  the cosine of the origin's latitude. That is the same scaling Betaflight
+  uses for distance and bearing (`GPS_calc_longitude_scaling` at home), so
+  its distances stay the local metres. The ellipsoid's degree is longer
+  away from the equator (at 65° N by 0.16 % in latitude and 0.28 % in
+  longitude), so a map georeferenced with other constants is a few metres
+  off at a kilometre from the origin; a host that builds its map from GPS
+  data converts with these (On Spot's photo-scan pipeline does) and gets
+  its coordinates back exactly.
+* No rotation: north stays the host's forward axis. The heading and
+  compass come from the attitude in host coordinates, so a rotated GPS
+  would disagree with them; the map is turned instead.
+* Altitude: the GPS reports the origin's altitude plus height. Betaflight
+  zeroes GPS and baro altitude at arming, so the OSD altitude is unchanged;
+  the barometer stays relative (a changed origin would otherwise need a
+  baro recalibration).
+* The value is kept like the home point (behind the home mutex) and
+  applied at the start of each step, so it can be set from any thread.
+  When it changes while Betaflight holds its own home (the arming point),
+  that home is moved to the same place in the local frame, so home
+  distance and GPS Rescue do not jump by the change. A host's home is set
+  again after the step anyway.
+* Beyond 85° latitude the longitude scale breaks down; refused.
+* Wire protocol 4: `kSetGpsOrigin` follows `kSetHome`.
 
 ## Kamikaze builds
 

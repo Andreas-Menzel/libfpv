@@ -62,6 +62,7 @@ enum Op : uint16_t {
     kSetCargo,
     kSetPortals,
     kSetHome,
+    kSetGpsOrigin,
     kSetWind,
     kAddBlast,
     kSetSimOptions,

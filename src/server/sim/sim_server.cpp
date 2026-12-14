@@ -448,6 +448,10 @@ void SimServer::setPortals(const std::vector<PortalLink> &links) { m_flight.setP
 
 void SimServer::setHome(bool set, Vec3 home) { m_flight.setHome(set ? &home : nullptr); }
 
+void SimServer::setGpsOrigin(double latitude, double longitude, float altitude) {
+    m_flight.setGpsOrigin(latitude, longitude, altitude);
+}
+
 void SimServer::setWind(const WindState &state) { m_flight.setWind(state); }
 
 void SimServer::addBlast(Vec3 pos, float radius) { m_flight.addBlast(pos, radius); }

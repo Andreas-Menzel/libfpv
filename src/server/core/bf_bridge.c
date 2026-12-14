@@ -380,20 +380,67 @@ int bfb_ws_client_count(void)
 /* ---------------------------------------------------------------------------
  * GPS. Betaflight's virtual GPS provider (the default on this target) reads
  * whatever setVirtualGPS() last stored, at 10 Hz like a real module. The
- * simulator's local frame maps onto a flat patch of earth at 0 N 0 E, where
- * a degree of latitude and of longitude are both EARTH_ANGLE_TO_CM long,
- * so Betaflight's distance and bearing maths gives back exact metres.
+ * simulator's local frame maps onto a flat patch of earth around the origin
+ * (0 N 0 E unless the host places it, D42): a degree of latitude is
+ * EARTH_ANGLE_TO_CM long and a degree of longitude that times the cosine of
+ * the origin's latitude, the same scaling Betaflight's distance and bearing
+ * maths uses, so they give back the local metres.
  * ------------------------------------------------------------------------- */
 
 static const double kMetresPerDegree = EARTH_ANGLE_TO_CM * GPS_DEGREES_DIVIDER / 100.0;
 
+static double gpsOriginLat = 0.0;  // degrees
+static double gpsOriginLon = 0.0;  // degrees
+static double gpsOriginAlt = 0.0;  // metres above sea level
+static double gpsLonMetresPerDegree = EARTH_ANGLE_TO_CM * GPS_DEGREES_DIVIDER / 100.0;
+
+static double wrapLongitude(double lon)
+{
+    while (lon > 180.0) lon -= 360.0;
+    while (lon < -180.0) lon += 360.0;
+    return lon;
+}
+
+static double toLatitude(double north) { return gpsOriginLat + north / kMetresPerDegree; }
+static double toLongitude(double east) { return wrapLongitude(gpsOriginLon + east / gpsLonMetresPerDegree); }
+
 static gpsLocation_t toLocation(float east, float north, float up)
 {
     gpsLocation_t l;
-    l.lat = (int32_t)lrint(north / kMetresPerDegree * GPS_DEGREES_DIVIDER);
-    l.lon = (int32_t)lrint(east / kMetresPerDegree * GPS_DEGREES_DIVIDER);
-    l.altCm = (int32_t)lrintf(up * 100.0f);
+    l.lat = (int32_t)lrint(toLatitude(north) * GPS_DEGREES_DIVIDER);
+    l.lon = (int32_t)lrint(toLongitude(east) * GPS_DEGREES_DIVIDER);
+    l.altCm = (int32_t)lrint((gpsOriginAlt + up) * 100.0);
     return l;
+}
+
+/* The local east/north/up of a location (inverse of toLocation). */
+static void fromLocation(const gpsLocation_t *l, double *east, double *north, double *up)
+{
+    *north = ((double)l->lat / GPS_DEGREES_DIVIDER - gpsOriginLat) * kMetresPerDegree;
+    *east = wrapLongitude((double)l->lon / GPS_DEGREES_DIVIDER - gpsOriginLon) * gpsLonMetresPerDegree;
+    *up = l->altCm / 100.0 - gpsOriginAlt;
+}
+
+void bfb_gps_set_origin(double latitude, double longitude, double altitude)
+{
+    if (latitude == gpsOriginLat && longitude == gpsOriginLon && altitude == gpsOriginAlt) {
+        return;
+    }
+    double east = 0, north = 0, up = 0;
+    const bool moveHome = STATE(GPS_FIX_HOME) && !gpsHomeHeldByHost;
+    if (moveHome) {
+        fromLocation(&GPS_home_llh, &east, &north, &up);
+    }
+    gpsOriginLat = latitude;
+    gpsOriginLon = longitude;
+    gpsOriginAlt = altitude;
+    gpsLonMetresPerDegree = kMetresPerDegree * cos(latitude * (3.14159265358979323846 / 180.0));
+    if (moveHome) {
+        /* Betaflight's own home (the arming point) stays where it is in the
+         * world; the host's home is set again after the next step anyway */
+        GPS_home_llh = toLocation((float)east, (float)north, (float)up);
+        GPS_calc_longitude_scaling(GPS_home_llh.lat);
+    }
 }
 
 int bfb_gps_configured(void)
@@ -428,7 +475,7 @@ void bfb_gps_update(float east, float north, float up, float vEast, float vNorth
     if (course < 0) {
         course += 360.0f;
     }
-    setVirtualGPS(north / kMetresPerDegree, east / kMetresPerDegree, up, ground, speed3d, course);
+    setVirtualGPS(toLatitude(north), toLongitude(east), gpsOriginAlt + up, ground, speed3d, course);
 }
 
 void bfb_gps_set_home(float east, float north, float up)

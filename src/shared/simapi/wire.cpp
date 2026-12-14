@@ -8,7 +8,7 @@ namespace fpv {
 namespace wire {
 
 std::string protocolId() {
-    std::string id = "libfpv-wire 3 " LIBFPV_VERSION_STRING;
+    std::string id = "libfpv-wire 4 " LIBFPV_VERSION_STRING;
 #if defined(LIBFPV_KAMIKAZE)
     id += " k";
 #endif

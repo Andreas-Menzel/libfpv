@@ -282,9 +282,9 @@ post-flight statistics and the GPS lap timer. GPS Rescue works too, if the
 player sets it up in the Configurator. Players turn the elements on in
 the Configurator's OSD tab, like on a real quad.
 
-Not supported, because a game world has no real place on earth: latitude,
-longitude and plus code (the world sits at 0° N 0° E). The satellite
-count always shows 12.
+By default the world sits at 0° N 0° E, so latitude, longitude and plus
+code mean nothing. A map of a real place can put itself on earth (see
+"Placing the map on earth" below). The satellite count always shows 12.
 
 ### Which way is north
 
@@ -294,6 +294,33 @@ same directions as the GPS, so the home arrow is right whatever you pick.
 Only the absolute heading depends on it. If the game's map has north along
 another axis, choose `coords` so that `forward` points north (GTA IV:
 `forward` = +Y, north). libfpv has no separate "north" setting.
+
+### Placing the map on earth
+
+If your map is a real place (a photo scan, a map built from survey data),
+tell libfpv where its origin lies, and the GPS shows the real latitude and
+longitude, like the OSD of a real quad flying there:
+
+```c
+/* latitude, longitude (degrees, north and east positive), altitude of the
+ * host origin in metres above sea level */
+fpv_gps_set_origin(65.3969871, 12.0937012, 20.0f);
+fpv_gps_set_origin(0, 0, 0);       /* back to the default */
+```
+
+- North is still the host's `forward` axis: build or turn the map so that
+  north lies along it. libfpv takes no rotation, because the heading and
+  compass come from the drone's attitude in host coordinates.
+- Call it after loading the world and before the flight; it stays across
+  drones and presets until changed. Home distances and GPS Rescue are not
+  affected: Betaflight's own home keeps its place in the map.
+- The map is laid flat on the earth around the origin, with Betaflight's
+  length of a degree (111 319.5 m of latitude, the same times the cosine
+  of the origin's latitude for longitude). The true degree is up to 0.3 %
+  longer, so convert your map's GPS data with these numbers, and the
+  coordinates come back exactly; otherwise expect a few metres off at a
+  kilometre from the origin.
+- Latitudes beyond 85° are refused.
 
 ### Telling libfpv where home is
 
