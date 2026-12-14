@@ -27,6 +27,15 @@
 #else
 #  include <dlfcn.h>
 #endif
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+#  include <arpa/inet.h>
+#  include <cerrno>
+#  include <netinet/in.h>
+#  include <poll.h>
+#  include <sys/socket.h>
+#  include <unistd.h>
+#  include <atomic>
+#endif
 
 namespace {
 
@@ -170,6 +179,10 @@ struct Session {
 
 std::string g_dataDir;
 
+// The Configurator's port is fixed by the first init in a process: every init
+// here asks for this one, off the default 5761 a running game may hold.
+const int kConfiguratorPort = 5797;
+
 bool init(fpv_coord_system cs) {
     fpv_global_config cfg;
     fpv_global_config_defaults(&cfg);
@@ -177,6 +190,7 @@ bool init(fpv_coord_system cs) {
     cfg.coords = cs;
     cfg.timing = FPV_TIMING_MANUAL;
     cfg.flags = FPV_INIT_NO_DEVICE_INPUT | FPV_INIT_NO_CONFIGURATOR;
+    cfg.configurator_port = kConfiguratorPort;
     cfg.log = logCb;
     fpv_result r = fpv_global_init(&cfg);
     CHECK(r == FPV_OK, "init: %s", fpv_last_error());
@@ -1519,7 +1533,7 @@ void testThreadedMode() {
     cfg.data_dir = g_dataDir.c_str();
     // real device input (SDL) and the Configurator server, as in a game
     cfg.flags = 0;
-    cfg.configurator_port = 5799;
+    cfg.configurator_port = kConfiguratorPort;
     cfg.log = logCb;
     CHECK(fpv_global_init(&cfg) == FPV_OK, "threaded init: %s", fpv_last_error());
     fpv_input_status ist{};
@@ -1564,6 +1578,259 @@ void testThreadedMode() {
     CHECK(f.sim_time - before < 0.7, "auto-paused when the host stopped ticking");
     fpv_drone_delete(d);
     fpv_global_terminate();
+}
+
+// --- Configurator over WebSocket ---------------------------------------------------
+
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+// A minimal WebSocket client that talks to the Configurator server the way the
+// Betaflight App does: subprotocol "binary", masked binary frames.
+struct WsClient {
+    int fd = -1;
+    std::string pending;  // received bytes not yet parsed into frames
+    const char *why = "";  // why the last read stopped
+
+    ~WsClient() {
+        if (fd >= 0) ::close(fd);
+    }
+    static long msLeft(std::chrono::steady_clock::time_point deadline) {
+        return (long)std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now())
+            .count();
+    }
+    bool sendAll(const char *p, size_t n) {
+        while (n) {
+            ssize_t w = ::send(fd, p, n, 0);
+            if (w < 0 && errno == EINTR) continue;
+            if (w <= 0) return false;
+            p += w;
+            n -= (size_t)w;
+        }
+        return true;
+    }
+    // Appends what arrives within `ms`; false on timeout or a closed socket.
+    // Betaflight's timers interrupt system calls here (EINTR).
+    bool receive(long ms) {
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+        pollfd pf{fd, POLLIN, 0};
+        int r;
+        while ((r = poll(&pf, 1, (int)std::max(0L, msLeft(deadline)))) < 0 && errno == EINTR) {}
+        if (r <= 0) {
+            why = r == 0 ? "timed out" : "poll failed";
+            return false;
+        }
+        char buf[65536];
+        ssize_t n;
+        while ((n = ::recv(fd, buf, sizeof buf, 0)) < 0 && errno == EINTR) {}
+        if (n <= 0) {
+            why = n == 0 ? "connection closed" : "recv failed";
+            return false;
+        }
+        pending.append(buf, (size_t)n);
+        return true;
+    }
+    bool connect(int port, int timeoutMs) {
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+        for (;;) {
+            fd = socket(AF_INET, SOCK_STREAM, 0);
+            sockaddr_in a{};
+            a.sin_family = AF_INET;
+            a.sin_port = htons((uint16_t)port);
+            a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            if (::connect(fd, (sockaddr *)&a, sizeof a) == 0) break;
+            ::close(fd);
+            fd = -1;
+            if (msLeft(deadline) <= 0) return false;
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        const std::string req = "GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                                "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n"
+                                "Sec-WebSocket-Protocol: binary\r\n\r\n";
+        if (!sendAll(req.data(), req.size())) return false;
+        size_t end;
+        while ((end = pending.find("\r\n\r\n")) == std::string::npos)
+            if (!receive(msLeft(deadline))) return false;
+        bool upgraded = pending.compare(0, 12, "HTTP/1.1 101") == 0;
+        pending.erase(0, end + 4);
+        return upgraded;
+    }
+    bool send(const std::string &payload) {
+        std::string f(1, (char)0x82);  // FIN, binary
+        size_t n = payload.size();
+        if (n < 126) {
+            f += (char)(0x80 | n);
+        } else {
+            f += (char)(0x80 | 126);
+            f += (char)(n >> 8);
+            f += (char)(n & 0xff);
+        }
+        const unsigned char mask[4] = {0x12, 0x34, 0x56, 0x78};
+        f.append((const char *)mask, 4);
+        for (size_t i = 0; i < n; i++) f += (char)(payload[i] ^ mask[i & 3]);
+        return sendAll(f.data(), f.size());
+    }
+    // Moves the payload of complete data frames into `out`; false once the
+    // server closed the connection.
+    bool parse(std::string &out) {
+        for (;;) {
+            if (pending.size() < 2) return true;
+            unsigned char b0 = (unsigned char)pending[0], b1 = (unsigned char)pending[1];
+            size_t len = b1 & 0x7f, hdr = 2;
+            if (len == 126) {
+                if (pending.size() < 4) return true;
+                len = (size_t)(unsigned char)pending[2] << 8 | (unsigned char)pending[3];
+                hdr = 4;
+            } else if (len == 127) {
+                if (pending.size() < 10) return true;
+                len = 0;
+                for (int i = 0; i < 8; i++) len = len << 8 | (unsigned char)pending[2 + i];
+                hdr = 10;
+            }
+            if (b1 & 0x80) hdr += 4;  // a server does not mask, but skip a key all the same
+            if (pending.size() < hdr + len) return true;
+            int op = b0 & 0x0f;
+            if (op == 8) {
+                why = "close frame";
+                return false;
+            }
+            if (op <= 2) out.append(pending, hdr, len);
+            pending.erase(0, hdr + len);
+        }
+    }
+    // Reads until `text` appears in `out` at or after `from`; returns its position or npos.
+    size_t readUntil(std::string &out, const std::string &text, size_t from, int timeoutMs) {
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+        for (;;) {
+            if (!parse(out)) return std::string::npos;
+            size_t at = out.find(text, from);
+            if (at != std::string::npos) return at;
+            if (!receive(msLeft(deadline))) return std::string::npos;
+        }
+    }
+};
+
+// The lines "name = value" of a `get`, without line endings.
+std::vector<std::string> settingLines(const std::string &text) {
+    std::vector<std::string> lines;
+    size_t at = 0;
+    while (at < text.size()) {
+        size_t nl = text.find('\n', at);
+        std::string line = text.substr(at, nl == std::string::npos ? std::string::npos : nl - at);
+        at = nl == std::string::npos ? text.size() : nl + 1;
+        line.erase(std::remove(line.begin(), line.end(), '\r'), line.end());
+        if (line.find(" = ") != std::string::npos) lines.push_back(line);
+    }
+    return lines;
+}
+#endif
+
+// Long CLI replies over the Configurator's WebSocket arrive whole. `get` is
+// about 32 kB, many times the serial port's transmit buffer; the CLI must
+// wait for the websocket thread to drain it, and no byte may be lost or
+// overwritten on the way (the Betaflight App's CLI autocomplete reads
+// `help`, `dump` and `get` this way).
+void testConfiguratorCli() {
+#if defined(_WIN32) || defined(__EMSCRIPTEN__)
+    std::printf("    skipped: no POSIX sockets here, or no server (web)\n");
+#else
+    fpv_global_terminate();
+    fpv_global_config cfg;
+    fpv_global_config_defaults(&cfg);
+    cfg.data_dir = g_dataDir.c_str();
+    cfg.timing = FPV_TIMING_MANUAL;
+    cfg.flags = FPV_INIT_NO_DEVICE_INPUT;
+    cfg.configurator_port = kConfiguratorPort;
+    cfg.log = logCb;
+    CHECK(fpv_global_init(&cfg) == FPV_OK, "init with the Configurator: %s", fpv_last_error());
+    fpv_configurator_info info{};
+    info.struct_size = sizeof(info);
+    CHECK(fpv_configurator_get_info(&info) == FPV_OK && info.enabled, "Configurator server on");
+    const int port = info.port;
+    CHECK(port == kConfiguratorPort, "Configurator on port %d", port);
+    loadWorld(makeLevel(Host(cfg.coords), 100, 0));
+    // the reference: the same `get` through the C API
+    char *out = nullptr;
+    CHECK(fpv_cli_exec("get", &out) == FPV_OK, "get: %s", fpv_last_error());
+    const std::vector<std::string> want = settingLines(out ? out : "");
+    fpv_free(out);
+    CHECK(want.size() > 500, "get lists the settings (%zu lines)", want.size());
+
+    fpv_drone *d = nullptr;
+    CHECK(fpv_drone_create(nullptr, &d) == FPV_OK, "create");
+    fpv_frame f{};
+    f.struct_size = sizeof(f);
+
+    const int runs = 20;
+    std::atomic<bool> done{false};
+    std::string failure;
+    std::vector<std::string> replies;
+    std::thread client([&] {
+        WsClient ws;
+        std::string all;
+        if (!ws.connect(port, 5000)) {
+            failure = "no WebSocket connection to port " + std::to_string(port);
+        } else if (!ws.send("#") || ws.readUntil(all, "\r\n# ", 0, 5000) == std::string::npos) {
+            failure = "no CLI prompt, got " + std::to_string(all.size()) + " bytes: " + all.substr(0, 120);
+        } else {
+            for (int i = 0; i < runs && failure.empty(); i++) {
+                // A second line after `get`: the CLI echoes it only after the
+                // whole reply, so its echo marks the reply's end.
+                const std::string marker = "libfpv_end_" + std::to_string(i);
+                size_t from = all.size();
+                if (!ws.send("get\r" + marker + "\r")) {
+                    failure = "send";
+                    break;
+                }
+                size_t end = ws.readUntil(all, marker, from, 20000);
+                if (end == std::string::npos ||
+                    ws.readUntil(all, "\r\n# ", end, 5000) == std::string::npos) {
+                    failure = "run " + std::to_string(i) + " cut off after " + std::to_string(all.size() - from) +
+                              " bytes (" + ws.why + ")";
+                    break;
+                }
+                replies.push_back(all.substr(from, end - from));
+            }
+        }
+        done = true;
+    });
+    float ch[8] = {0, 0, -1, 0, -1, -1, -1, -1};
+    auto t0 = std::chrono::steady_clock::now();
+    // Betaflight (and with it the CLI) runs only while the host steps; a
+    // client still waiting after the deadline gives up within its own timeouts
+    while (!done) {
+        if (std::chrono::steady_clock::now() - t0 > std::chrono::seconds(180)) break;
+        fpv_input_set_channels(ch, 8);
+        fpv_step(0.004f);
+        fpv_drone_tick(d, 0.004f, &f);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    while (!done) {
+        fpv_step(0.004f);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    client.join();
+    CHECK(failure.empty(), "%s", failure.c_str());
+    size_t bytes = 0;
+    int intact = 0;
+    for (size_t i = 0; i < replies.size(); i++) {
+        bytes += replies[i].size();
+        std::vector<std::string> got = settingLines(replies[i]);
+        bool same = got == want;
+        intact += same ? 1 : 0;
+        if (!same) {
+            size_t k = 0;
+            while (k < got.size() && k < want.size() && got[k] == want[k]) k++;
+            CHECK(same, "run %zu: %zu of %zu setting lines, first difference at line %zu: \"%s\" instead of \"%s\"", i,
+                  got.size(), want.size(), k, k < got.size() ? got[k].c_str() : "(missing)",
+                  k < want.size() ? want[k].c_str() : "(none)");
+        }
+        CHECK(replies[i] == replies[0], "run %zu differs from run 0 (%zu vs %zu bytes)", i, replies[i].size(),
+              replies[0].size());
+    }
+    std::printf("    %d of %d replies to get intact over the WebSocket, %zu bytes in all\n", intact, runs, bytes);
+    CHECK(intact == runs, "every reply intact");
+    fpv_drone_delete(d);
+    fpv_global_terminate();
+#endif
 }
 
 // --- wind ------------------------------------------------------------------------
@@ -2481,6 +2748,7 @@ void testPerchMovingThreaded() {
     fpv_global_config_defaults(&cfg);
     cfg.data_dir = g_dataDir.c_str();
     cfg.flags = FPV_INIT_NO_DEVICE_INPUT | FPV_INIT_NO_CONFIGURATOR;
+    cfg.configurator_port = kConfiguratorPort;
     cfg.log = logCb;
     CHECK(fpv_global_init(&cfg) == FPV_OK, "threaded init: %s", fpv_last_error());
     loadWorld(makeLevel(Host(cfg.coords), 100, 0));
@@ -4585,6 +4853,7 @@ int main(int argc, char **argv) {
         {"pinned", testPinned},
         {"terminate_reinit", testTerminateReinit},
         {"threaded", testThreadedMode},
+        {"configurator_cli", testConfiguratorCli},
         {"portals", testPortals},
         {"push", testPush},
         {"cargo", testCargo},
@@ -4610,7 +4879,9 @@ int main(int argc, char **argv) {
         // ran before or in what order a platform lists the diff corpus.
         fpv_global_terminate();
         g_dataDir = (fs::path(dataRoot) / t.name).string();
-        if (std::string(t.name) != "threaded" && std::string(t.name) != "perch_moving_threaded") init(fpv_coords_preset(FPV_COORDS_Y_UP_RIGHT_HANDED, 1));
+        if (std::string(t.name) != "threaded" && std::string(t.name) != "perch_moving_threaded" &&
+            std::string(t.name) != "configurator_cli")
+            init(fpv_coords_preset(FPV_COORDS_Y_UP_RIGHT_HANDED, 1));
         if (fpv_is_initialized()) {
             // a plain 200 m ground in the default convention
             loadWorld(makeLevel(Host(fpv_coords_preset(FPV_COORDS_Y_UP_RIGHT_HANDED, 1)), 100, 0));
