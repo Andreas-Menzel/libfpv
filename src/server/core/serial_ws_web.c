@@ -81,6 +81,7 @@ void wsDataIn(wsPort_t *instance, uint8_t *ch, int size)
 void wsDataOut(wsPort_t *instance) { UNUSED(instance); }
 void wsUpdate(void) {}
 void wsCancel(void) {}
+void wsDropClients(void) {}
 void wsStop(void) {}
 void wsRestart(void) {}
 void wsSetEnabled(int enabled) { UNUSED(enabled); }
