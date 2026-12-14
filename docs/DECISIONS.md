@@ -1034,22 +1034,25 @@ the prop's actual thrust in its airspeed (Glauert):
 * A prop without thrust (idle, or overrun by its inflow) has almost no
   rotor drag. The thrust already carries prop damage, so the separate
   damage factor is gone.
-* At speed `v_i` falls, so the drag grows less than linearly. With D25's
-  `k` the coast from 40 to 20 km/h got 25 % longer (Freestyler 1.28 →
-  1.60 s). `k` was raised until each calibrated preset coasts as before:
-  0.85 for open props (also the JSON default), 1.4 for ducted whoops. The
-  hover value is then 0.64 s⁻¹ mass-normalised on the Freestyler, above
-  Faessler's 0.39–0.54; their linear fit averages over speed, and a
-  Glauert curve that matches their coast sits above it at hover.
+* At speed `v_i` falls, so the drag grows less than linearly; a quad
+  coasts longer after levelling out (Freestyler 40 → 20 km/h: 1.28 →
+  1.58 s, its band ends at 2.5 s). `k` stays at 0.6 for open props and 1
+  for ducted whoops: at hover the drag is unchanged and still matches
+  Faessler's 0.39–0.54 s⁻¹ (0.45 on the Freestyler). Raising `k` to 0.85 /
+  1.4 kept the old coast, but put the hover value at 0.64 s⁻¹, above the
+  measured range, and slowed On Spot's autopilot below its 3 m/s row; the
+  old coast was the simulator's own result, not a measurement. The
+  missing drag of windmilling props would be the next term to add if
+  pilots find dives or coasts too long.
 
 | Measurement (`flight_realism`) | Freestyler before → after | Air65 II | Nomade 7" |
 |---|---|---|---|
-| Coast 40 → 20 km/h | 1.28 → 1.25 s | 0.46 → 0.46 s | 1.24 → 1.23 s |
-| Top speed, level | 125 → 130 km/h | 56 → 56 km/h | 109 → 110 km/h |
+| Coast 40 → 20 km/h | 1.28 → 1.58 s | 0.46 → 0.54 s | 1.24 → 1.57 s |
+| Top speed, level | 125 → 131 km/h | 56 → 56 km/h | 109 → 111 km/h |
 
 `zero_throttle_dive` dives all three for 10 s: the motors stay below 30 %
 (measured 13–20 %), the attitude holds, the speed settles (Freestyler
-93 km/h). Reversing: restore D25's formula and `k`; the dive test then
+94 km/h). Reversing: restore D25's formula; the dive test then
 fails.
 
 ## Presentation

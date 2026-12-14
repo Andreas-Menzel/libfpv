@@ -107,7 +107,7 @@ DronePreset loadPresetFile(const std::string &quadJsonPath) {
     s.propWashAngleOfAttack = num(q, "propWashAngleOfAttack", 0.5f);
     s.propWashFactor = num(q, "propWashFactor", 1.0f);
     // open props ~0.6 (Faessler et al. 2018); ducts add their own ram drag
-    s.rotorDragFactor = num(q, "rotorDragFactor", 0.85f);
+    s.rotorDragFactor = num(q, "rotorDragFactor", 0.6f);
     s.ductThrustGain = num(q, "ductThrustGain", 0.0f);
     s.rotorTurbulence = num(q, "rotorTurbulence", 0.0f);
     s.electronicsPower = num(q, "electronicsPower", 5.0f);
@@ -352,7 +352,7 @@ DronePreset builtinDefaultPreset() {
     PhysicsParams &s = p.physics;
     s.frameDragArea = {0.0095f, 0.0085f, 0.0095f};
     s.frameDragConstant = 1.2f;
-    s.rotorDragFactor = 0.85f;
+    s.rotorDragFactor = 0.6f;
     s.quadInvInertia = {620.0f, -340.0f, 620.0f};
     const Vec3 pos[4] = {{0.0795f, 0.005f, -0.0795f}, {0.0795f, 0.005f, 0.0795f}, {-0.0795f, 0.005f, -0.0795f},
                           {-0.0795f, 0.005f, 0.0795f}};

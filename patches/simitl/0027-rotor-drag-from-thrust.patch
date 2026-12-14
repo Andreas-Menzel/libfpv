@@ -1,5 +1,5 @@
 diff --git a/src/sim/physics.cpp b/src/sim/physics.cpp
-index 846613c..08efcf0 100644
+index 846613c..2cf1171 100644
 --- a/src/sim/physics.cpp
 +++ b/src/sim/physics.cpp
 @@ -838,26 +838,33 @@ float Physics::motorTorque(float volts, float rpm, float kV, float R, float I0)
@@ -19,8 +19,8 @@ index 846613c..08efcf0 100644
 +    // unloaded prop (idle, or overrun by its inflow in a dive) pulls almost
 +    // no air through and has almost no rotor drag, so a left/right rpm
 +    // difference at speed no longer yaws the quad harder than the props'
-+    // torque can answer. rotorDragFactor ~0.85 on open racing props puts
-+    // the coast after levelling out at the measured values (D25, D43).
++    // torque can answer. At hover this is D25's value, so rotorDragFactor
++    // keeps its calibration against measured racers (D25, D43).
      std::array<vec3, 4> rotorDrag{};
      const float propRadius = 0.5f * mSimState->stateInit.propDiameter;
      if (mSimState->stateInit.rotorDragFactor > 0.0f && propRadius > 0.0f) {
