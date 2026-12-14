@@ -1696,14 +1696,23 @@ struct WsClient {
             pending.erase(0, hdr + len);
         }
     }
+    // Reads (into `out`) until the server closes the connection; false if it
+    // is still open after `timeoutMs`.
+    bool waitClosed(std::string &out, int timeoutMs) {
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+        for (;;) {
+            if (!parse(out)) return true;
+            if (!receive(msLeft(deadline))) return std::strcmp(why, "timed out") != 0;
+        }
+    }
     // Reads until `text` appears in `out` at or after `from`; returns its position or npos.
     size_t readUntil(std::string &out, const std::string &text, size_t from, int timeoutMs) {
         auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
         for (;;) {
-            if (!parse(out)) return std::string::npos;
+            bool open = parse(out);  // the text may come in the same read as the close
             size_t at = out.find(text, from);
             if (at != std::string::npos) return at;
-            if (!receive(msLeft(deadline))) return std::string::npos;
+            if (!open || !receive(msLeft(deadline))) return std::string::npos;
         }
     }
 };
@@ -1721,17 +1730,9 @@ std::vector<std::string> settingLines(const std::string &text) {
     }
     return lines;
 }
-#endif
 
-// Long CLI replies over the Configurator's WebSocket arrive whole. `get` is
-// about 32 kB, many times the serial port's transmit buffer; the CLI must
-// wait for the websocket thread to drain it, and no byte may be lost or
-// overwritten on the way (the Betaflight App's CLI autocomplete reads
-// `help`, `dump` and `get` this way).
-void testConfiguratorCli() {
-#if defined(_WIN32) || defined(__EMSCRIPTEN__)
-    std::printf("    skipped: no POSIX sockets here, or no server (web)\n");
-#else
+// libfpv with the Configurator server on, manual timing; returns its port.
+int initWithConfigurator() {
     fpv_global_terminate();
     fpv_global_config cfg;
     fpv_global_config_defaults(&cfg);
@@ -1744,9 +1745,40 @@ void testConfiguratorCli() {
     fpv_configurator_info info{};
     info.struct_size = sizeof(info);
     CHECK(fpv_configurator_get_info(&info) == FPV_OK && info.enabled, "Configurator server on");
-    const int port = info.port;
-    CHECK(port == kConfiguratorPort, "Configurator on port %d", port);
+    CHECK(info.port == kConfiguratorPort, "Configurator on port %d", info.port);
     loadWorld(makeLevel(Host(cfg.coords), 100, 0));
+    return info.port;
+}
+
+// Betaflight (and with it the CLI and MSP) runs only while the host steps:
+// steps until the client thread is done. A client still waiting after the
+// deadline gives up within its own timeouts.
+void stepUntilDone(const std::atomic<bool> &done, fpv_drone *d) {
+    fpv_frame f{};
+    f.struct_size = sizeof(f);
+    float ch[8] = {0, 0, -1, 0, -1, -1, -1, -1};
+    auto t0 = std::chrono::steady_clock::now();
+    while (!done) {
+        if (std::chrono::steady_clock::now() - t0 < std::chrono::seconds(180)) {
+            fpv_input_set_channels(ch, 8);
+            fpv_drone_tick(d, 0.004f, &f);
+        }
+        fpv_step(0.004f);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+}
+#endif
+
+// Long CLI replies over the Configurator's WebSocket arrive whole. `get` is
+// about 32 kB, many times the serial port's transmit buffer; the CLI must
+// wait for the websocket thread to drain it, and no byte may be lost or
+// overwritten on the way (the Betaflight App's CLI autocomplete reads
+// `help`, `dump` and `get` this way).
+void testConfiguratorCli() {
+#if defined(_WIN32) || defined(__EMSCRIPTEN__)
+    std::printf("    skipped: no POSIX sockets here, or no server (web)\n");
+#else
+    const int port = initWithConfigurator();
     // the reference: the same `get` through the C API
     char *out = nullptr;
     CHECK(fpv_cli_exec("get", &out) == FPV_OK, "get: %s", fpv_last_error());
@@ -1756,8 +1788,6 @@ void testConfiguratorCli() {
 
     fpv_drone *d = nullptr;
     CHECK(fpv_drone_create(nullptr, &d) == FPV_OK, "create");
-    fpv_frame f{};
-    f.struct_size = sizeof(f);
 
     const int runs = 20;
     std::atomic<bool> done{false};
@@ -1792,21 +1822,7 @@ void testConfiguratorCli() {
         }
         done = true;
     });
-    float ch[8] = {0, 0, -1, 0, -1, -1, -1, -1};
-    auto t0 = std::chrono::steady_clock::now();
-    // Betaflight (and with it the CLI) runs only while the host steps; a
-    // client still waiting after the deadline gives up within its own timeouts
-    while (!done) {
-        if (std::chrono::steady_clock::now() - t0 > std::chrono::seconds(180)) break;
-        fpv_input_set_channels(ch, 8);
-        fpv_step(0.004f);
-        fpv_drone_tick(d, 0.004f, &f);
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
-    while (!done) {
-        fpv_step(0.004f);
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
+    stepUntilDone(done, d);
     client.join();
     CHECK(failure.empty(), "%s", failure.c_str());
     size_t bytes = 0;
@@ -1828,6 +1844,87 @@ void testConfiguratorCli() {
     }
     std::printf("    %d of %d replies to get intact over the WebSocket, %zu bytes in all\n", intact, runs, bytes);
     CHECK(intact == runs, "every reply intact");
+    fpv_drone_delete(d);
+    fpv_global_terminate();
+#endif
+}
+
+// A reboot of Betaflight closes the Configurator's connection, as a board's
+// USB serial port disappears when it reboots: the Betaflight App waits for
+// that after `save`, `exit` or a reboot over MSP and connects again. Bytes
+// Betaflight sent before the reboot still arrive, and the new boot answers a
+// new connection.
+void testConfiguratorReboot() {
+#if defined(_WIN32) || defined(__EMSCRIPTEN__)
+    std::printf("    skipped: no POSIX sockets here, or no server (web)\n");
+#else
+    const int port = initWithConfigurator();
+    fpv_drone *d = nullptr;
+    CHECK(fpv_drone_create(nullptr, &d) == FPV_OK, "create");
+    std::atomic<bool> done{false};
+    std::string failure;
+    std::thread client([&] {
+        auto fail = [&](const std::string &what, const WsClient &ws, const std::string &got) {
+            if (!failure.empty()) return;
+            std::string tail;
+            for (unsigned char c : got.substr(got.size() > 80 ? got.size() - 80 : 0)) {
+                char hex[8];
+                std::snprintf(hex, sizeof hex, "\\x%02x", c);
+                tail += c >= 32 && c < 127 ? std::string(1, (char)c) : std::string(hex);
+            }
+            failure = what + " (" + ws.why + ", got \"" + tail + "\")";
+        };
+        auto enterCli = [&](WsClient &ws, std::string &all) {
+            if (!ws.connect(port, 5000)) {
+                fail("no connection", ws, all);
+                return false;
+            }
+            if (!ws.send("#") || ws.readUntil(all, "\r\n# ", 0, 5000) == std::string::npos) {
+                fail("no CLI prompt", ws, all);
+                return false;
+            }
+            return true;
+        };
+        // `exit` in the CLI: its last words arrive, then the connection closes
+        {
+            WsClient ws;
+            std::string all;
+            if (enterCli(ws, all)) {
+                if (!ws.send("exit\r") || ws.readUntil(all, "Rebooting", 0, 5000) == std::string::npos)
+                    fail("exit: no \"Rebooting\"", ws, all);
+                else if (!ws.waitClosed(all, 5000))
+                    fail("the connection stayed open after the reboot from the CLI", ws, all);
+            }
+        }
+        // a reboot over MSP (MSP_SET_REBOOT, 68): its reply arrives, then the connection closes
+        if (failure.empty()) {
+            WsClient ws;
+            std::string all;
+            if (!ws.connect(port, 5000)) {
+                fail("no connection after the reboot", ws, all);
+            } else if (!ws.send(std::string("$M<\x00\x44\x44", 6)) ||
+                       ws.readUntil(all, std::string("$M>\x01\x44", 5), 0, 5000) == std::string::npos) {
+                fail("no reply to MSP_SET_REBOOT", ws, all);
+            } else if (!ws.waitClosed(all, 5000)) {
+                fail("the connection stayed open after the reboot over MSP", ws, all);
+            }
+        }
+        // the new boot's CLI answers a new connection; leave it with `exit`
+        if (failure.empty()) {
+            WsClient ws;
+            std::string all;
+            if (enterCli(ws, all) && (!ws.send("exit\r") || !ws.waitClosed(all, 5000)))
+                fail("the CLI of the new boot did not close the connection on exit", ws, all);
+        }
+        done = true;
+    });
+    stepUntilDone(done, d);
+    client.join();
+    CHECK(failure.empty(), "%s", failure.c_str());
+    // Betaflight left the CLI: libfpv's own CLI answers again
+    char *out = nullptr;
+    CHECK(fpv_cli_exec("get roll_rc_rate", &out) == FPV_OK, "libfpv's CLI after the App left: %s", fpv_last_error());
+    fpv_free(out);
     fpv_drone_delete(d);
     fpv_global_terminate();
 #endif
@@ -4854,6 +4951,7 @@ int main(int argc, char **argv) {
         {"terminate_reinit", testTerminateReinit},
         {"threaded", testThreadedMode},
         {"configurator_cli", testConfiguratorCli},
+        {"configurator_reboot", testConfiguratorReboot},
         {"portals", testPortals},
         {"push", testPush},
         {"cargo", testCargo},
@@ -4880,7 +4978,7 @@ int main(int argc, char **argv) {
         fpv_global_terminate();
         g_dataDir = (fs::path(dataRoot) / t.name).string();
         if (std::string(t.name) != "threaded" && std::string(t.name) != "perch_moving_threaded" &&
-            std::string(t.name) != "configurator_cli")
+            std::string(t.name).rfind("configurator_", 0) != 0)
             init(fpv_coords_preset(FPV_COORDS_Y_UP_RIGHT_HANDED, 1));
         if (fpv_is_initialized()) {
             // a plain 200 m ground in the default convention

@@ -1,0 +1,98 @@
+diff --git a/extern/betaflightext/src/main/drivers/serial_ws.c b/extern/betaflightext/src/main/drivers/serial_ws.c
+index 9b62ac1..d81dca8 100644
+--- a/extern/betaflightext/src/main/drivers/serial_ws.c
++++ b/extern/betaflightext/src/main/drivers/serial_ws.c
+@@ -48,6 +48,9 @@ static wsPort_t wsSerialPorts[SERIAL_PORT_COUNT];
+ static bool wsPortInitialized[SERIAL_PORT_COUNT];
+ // ports opened by betaflight, even if their context is currently stopped
+ static bool wsPortOpened[SERIAL_PORT_COUNT];
++// Set by wsDropClients() (Betaflight's thread, on a reboot); the websocket
++// thread then closes the client (lws is not thread-safe).
++static bool wsDropClient[SERIAL_PORT_COUNT];
+ // What the websocket thread sends, copied out of the transmit ring: lws_write()
+ // writes the frame header into the LWS_PRE bytes before the payload, which in
+ // the ring would be queued bytes Betaflight has not sent yet.
+@@ -118,6 +121,8 @@ static int callback_minimal(struct lws *wsi, enum lws_callback_reasons reason,vo
+     // earlier one so it does not start on a half reply
+     wsStoreIndex(&wsPort->port.txBufferTail, wsLoadIndex(&wsPort->port.txBufferHead));
+     wsPort->wsi = wsi;
++    // a reboot before this client connected does not concern it
++    __atomic_store_n(&wsDropClient[wsPort->id], false, __ATOMIC_RELEASE);
+     wsPort->connected = true;
+     wsPort->clientCount++;
+     fprintf(stderr, "[NEW]UART%u: %d,%d\n", wsPort->id + 1, wsPort->connected, wsPort->clientCount);
+@@ -154,6 +159,15 @@ static int callback_minimal(struct lws *wsi, enum lws_callback_reasons reason,vo
+       break; // different client than last connected?
+     }
+ 
++    if (__atomic_exchange_n(&wsDropClient[wsPort->id], false, __ATOMIC_ACQ_REL)) {
++      // Betaflight rebooted: what it queued before was sent (it flushes its
++      // ports before a reboot), anything newer belongs to the new boot
++      fprintf(stderr, "[ws-serial] UART%u: Betaflight rebooted, closing the client\n",
++              (unsigned)wsPort->id + 1);
++      lws_close_reason(wsi, LWS_CLOSE_STATUS_GOINGAWAY, NULL, 0);
++      return -1;
++    }
++
+     {
+       // Everything queued goes out as one frame: copied out of the ring
+       // first (see wsTxFrame), then the space is handed back to Betaflight.
+@@ -471,6 +485,16 @@ int wsActivePortCount(void)
+   return count;
+ }
+ 
++void wsDropClients(void)
++{
++  for (int i = 0; i < SERIAL_PORT_COUNT; i++) {
++    if (wsPortInitialized[i] && wsSerialPorts[i].wsi && wsSerialPorts[i].context) {
++      __atomic_store_n(&wsDropClient[i], true, __ATOMIC_RELEASE);
++      lws_cancel_service(wsSerialPorts[i].context);
++    }
++  }
++}
++
+ void wsCancel(void)
+ {
+   for (int i = 0; i < SERIAL_PORT_COUNT; i++) {
+diff --git a/extern/betaflightext/src/main/drivers/serial_ws.h b/extern/betaflightext/src/main/drivers/serial_ws.h
+index e79926e..ec9b08c 100644
+--- a/extern/betaflightext/src/main/drivers/serial_ws.h
++++ b/extern/betaflightext/src/main/drivers/serial_ws.h
+@@ -66,6 +66,14 @@ void wsUpdate(void);
+ int wsActivePortCount(void);
+ // wakes a wsUpdate() blocked in lws_service(), callable from any thread
+ void wsCancel(void);
++// Betaflight reboots: closes the connected clients, as a board's USB serial
++// port disappears when it reboots. The Betaflight App's reboot handling
++// (after `save`, `exit`, a reboot over MSP) waits for that and connects
++// again; a connection that survived the reboot left it half connected, and
++// it then sent no `exit` when it left the CLI. Requests a client queued for
++// the old boot are not read by the new one either. Call once the reboot
++// reopened the ports (Betaflight flushed them before it rebooted).
++void wsDropClients(void);
+ // destroys all contexts; call only once the thread running wsUpdate() is joined
+ void wsStop(void);
+ // re-creates the contexts of ports closed by wsStop()
+diff --git a/extern/betaflightext/src/main/target/simITL/target.c b/extern/betaflightext/src/main/target/simITL/target.c
+index f69c665..0fdfaa9 100644
+--- a/extern/betaflightext/src/main/target/simITL/target.c
++++ b/extern/betaflightext/src/main/target/simITL/target.c
+@@ -36,6 +36,7 @@
+ #include "drivers/motor_impl.h"
+ #include "drivers/serial.h"
+ #include "drivers/serial_tcp.h"
++#include "drivers/serial_ws.h"
+ #include "drivers/system.h"
+ #include "drivers/time.h"
+ #include "drivers/pwm_output.h"
+@@ -461,6 +462,10 @@ void systemReset(void) {
+ 
+   //reinits BF
+   init();
++  // A board's USB serial port disappears when it reboots. Closed once the
++  // new boot has opened its ports, so a client that connects again at once
++  // is not cut off by their reset.
++  wsDropClients();
+   // exit(0);
+ }
+ 
