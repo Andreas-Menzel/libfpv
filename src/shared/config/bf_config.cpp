@@ -302,7 +302,7 @@ DiffImport buildDiffImport(const std::string &diffText, const BfVideo &video) {
         {"adc_", "hardware ADC"},
         {"sdcard_", "SD card hardware"},
         {"flash_", "flash chip hardware"},
-        {"blackbox_device", "no blackbox storage"},
+        {"blackbox_device", "the simulator writes the blackbox to files"},
         {"pinio_", "hardware pins"},
         {"beeper_inversion", "beeper hardware"},
         {"beeper_od", "beeper hardware"},

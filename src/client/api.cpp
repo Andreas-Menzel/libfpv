@@ -588,6 +588,8 @@ FPV_API fpv_result fpv_global_init(const fpv_global_config *cfgIn) {
     L.presetDir = pathToUtf8(root / "presets");
     L.eepromDir = pathToUtf8(root / "eeprom");
     fs::create_directories(pathFromUtf8(L.eepromDir), ec);
+    L.blackboxDir = pathToUtf8(root / "blackbox");
+    fs::create_directories(pathFromUtf8(L.blackboxDir), ec);
 
     pinLibraryInMemory();
 
@@ -622,6 +624,7 @@ FPV_API fpv_result fpv_global_init(const fpv_global_config *cfgIn) {
 #endif
     ServerConfig sc;
     sc.eepromDir = L.eepromDir;
+    sc.blackboxDir = L.blackboxDir;
     sc.preset = currentPreset();
     sc.defaultDiff = L.defaultDiff;
     sc.configurator = !(cfg.flags & FPV_INIT_NO_CONFIGURATOR);
@@ -672,6 +675,16 @@ FPV_API void fpv_global_terminate(void) {
     Lib &L = lib();                                                                    \
     std::lock_guard<std::recursive_mutex> lock_(L.mutex);                              \
     if (!L.initialized) return setError(FPV_ERROR_NOT_INITIALIZED, "call fpv_global_init first")
+
+FPV_API fpv_result fpv_blackbox_dir(char *out, uint32_t outSize) {
+    REQUIRE_INIT();
+    const std::string &dir = L.blackboxDir;
+    if (!out || outSize < dir.size() + 1)
+        return setError(FPV_ERROR_INVALID_ARGUMENT, "out_size %u is too small, %u bytes needed", outSize,
+                        uint32_t(dir.size() + 1));
+    memcpy(out, dir.c_str(), dir.size() + 1);
+    return FPV_OK;
+}
 
 static bool meshToTriangles(const fpv_mesh &m, const Vec3 &scale, bool toInternal, std::vector<Triangle> &out) {
     if (!m.positions || m.vertex_count == 0) return m.triangle_count == 0;

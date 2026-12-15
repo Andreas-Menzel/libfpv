@@ -141,6 +141,7 @@ set(BF_MAIN_SOURCES
   msp/msp.c msp/msp_box.c msp/msp_serial.c msp/msp_build_info.c
   cli/cli.c
   blackbox/blackbox.c blackbox/blackbox_encoding.c
+  blackbox/blackbox_io.c blackbox/blackbox_virtual.c
 )
 list(TRANSFORM BF_MAIN_SOURCES PREPEND "${BF_DIR}/src/main/")
 file(GLOB BF_PG_SOURCES "${BF_DIR}/src/main/pg/*.c")
@@ -157,6 +158,9 @@ file(GLOB BFEXT_SOURCES
 # with every object linked that collides with msvcrt. The platform libc is
 # used instead, plus src/server/core/bf_compat.c for what MinGW lacks.
 list(FILTER BFEXT_SOURCES EXCLUDE REGEX "string_light\\.c$")
+# SimITL's blackbox_io_fake.c predates Betaflight's file device: Betaflight's
+# own blackbox_io.c writes the logs to files (USE_BLACKBOX_VIRTUAL, D45).
+list(FILTER BFEXT_SOURCES EXCLUDE REGEX "blackbox_io_fake\\.c$")
 list(APPEND BFEXT_SOURCES
   "${PROJECT_SOURCE_DIR}/src/server/core/bf_compat.c"
   "${BFEXT_DIR}/src/main/drivers/pwm_output_fake.c"
@@ -185,7 +189,8 @@ add_library(simitl_core STATIC
 target_compile_features(simitl_core PUBLIC cxx_std_17)
 target_compile_definitions(simitl_core PRIVATE
   _GNU_SOURCE SITL SIMULATOR_BUILD=1 "__TARGET__=\"SimITL\"" "__REVISION__=\"libfpv\""
-  HSE_VALUE=8000000 FLASH_SIZE=2048 FMT_HEADER_ONLY=1)
+  HSE_VALUE=8000000 FLASH_SIZE=2048 FMT_HEADER_ONLY=1
+  USE_BLACKBOX_VIRTUAL DEFAULT_BLACKBOX_DEVICE=BLACKBOX_DEVICE_VIRTUAL)
 target_include_directories(simitl_core
   PRIVATE
     ${BFEXT_DIR}/src/main

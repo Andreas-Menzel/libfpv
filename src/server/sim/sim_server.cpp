@@ -30,6 +30,7 @@ const char *const kEepromUpgrades[] = {"turtle-2", "air-osd-3"
                                        , "bomb-osd-4"
 #endif
                                        , "crashflip-tune-5"
+                                       , "blackbox-file-6"
 };
 // Index of the upgrade called `name` (the kamikaze one is not in every build).
 size_t upgradeIndex(const char *name) {
@@ -215,6 +216,12 @@ void SimServer::ensureEssentials(const DronePreset &p, bool reboot) {
         for (std::string line; std::getline(tune, line);)
             if (line.rfind("set crashflip_rate", 0) == 0) script += line + "\n";
     }
+    if (next <= upgradeIndex("blackbox-file-6")) {
+        // the blackbox had no device before it wrote files (D45): every
+        // older EEPROM says NONE, never the player's choice
+        script += "set blackbox_device = VIRTUAL\n";
+        reboot = true;  // the blackbox picks its device at boot
+    }
     if (!script.empty()) {
         FPV_LOGI("upgrading Betaflight configuration for new switches and OSD elements");
         cliRun(script + "save noreboot");
@@ -260,6 +267,9 @@ bool SimServer::start(const ServerConfig &cfg, std::string &error) {
     (void)error;
     m_cfg = cfg;
     const DronePreset &preset = m_cfg.preset;
+    // where the blackbox writes; a log opens on arming, so this may change
+    // between inits
+    bfb_blackbox_set_dir(m_cfg.blackboxDir.c_str());
     // Betaflight is initialised once per process and survives stop().
     if (!m_flight.betaflightReady()) {
         bfb_ws_set_base_port(cfg.configuratorPort - 1);
@@ -306,6 +316,7 @@ void SimServer::stop() {
     m_runner.call([&] {
         if (m_flight.active()) m_flight.despawn();
         if (bfb_config_dirty()) bfb_write_eeprom();
+        bfb_blackbox_flush(0);
         m_input.stopDevices();
     });
     m_runner.stop();
@@ -317,6 +328,7 @@ void SimServer::stopForExit() {
     // never block for long
     m_runner.callWithTimeout([&] {
         if (bfb_config_dirty()) bfb_write_eeprom();
+        bfb_blackbox_flush(1);  // a flight cut by the exit keeps its frames
         m_input.stopDevices();
     }, 1.0);
     m_runner.stop();

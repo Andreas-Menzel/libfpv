@@ -34,6 +34,7 @@ enum class CliResult { Ok = 0, Busy = 1, Error = 2 };  // Busy: the Configurator
 
 struct ServerConfig {
     std::string eepromDir;      // one Betaflight EEPROM per quad: <dir>/<preset file name>.eeprom
+    std::string blackboxDir;    // Betaflight's blackbox logs, one per flight: <dir>/LOG00001.BFL (D45)
     DronePreset preset;         // the quad flown first
     std::string defaultDiff;    // fpv_set_default_betaflight_diff, applied to new EEPROMs
     bool configurator = true;   // Betaflight Configurator over WebSocket

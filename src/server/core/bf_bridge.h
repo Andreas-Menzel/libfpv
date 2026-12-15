@@ -50,6 +50,14 @@ bfbRates_t bfb_get_rates(void);
  * quad preset). A missing file is created with Betaflight defaults.
  * Returns 1 if the file existed, 0 if created, -1 on error. */
 int bfb_switch_eeprom(const char *path);
+/* The folder Betaflight's blackbox writes its logs to (LOG00001.BFL, ...;
+ * the file device, D45). Set before the first arm. */
+void bfb_blackbox_set_dir(const char *path);
+/* Writes what the blackbox holds to its file; with `close`, also ends the
+ * file (process exit: a log cut there still decodes up to its last frame). */
+void bfb_blackbox_flush(int close);
+/* 1 while the blackbox writes a log (armed, or still finishing one). */
+int bfb_blackbox_logging(void);
 /* Betaflight's own reboot path (re-runs init in-process, like the
  * Configurator's "Save and Reboot"). */
 void bfb_reboot(void);

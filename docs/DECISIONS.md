@@ -1086,6 +1086,45 @@ Measured (`wall_crash_breaks_props`): a Freestyler 3 m before a wall, pushed
 at it with 15 m/s, hits at 12.3 m/s; the two front props end at 0.83, one
 rear prop at 0.13.
 
+### D45. Betaflight's blackbox writes files (Betaflight patch `0021`)
+
+Pilots tune with blackbox logs, and a simulated quad's log can be put next
+to the real one's in Blackbox Explorer or PIDtoolbox. Betaflight ran its
+blackbox in the simulator all along, but it had no device: SimITL's
+`blackbox_io_fake.c` predates Betaflight's file device and knows only
+flash, SD card and serial, none of which the simulator has, so
+`blackbox_device` stayed NONE.
+
+Decision: Betaflight's own `blackbox_io.c` with its SITL file device
+(`USE_BLACKBOX_VIRTUAL`) replaces SimITL's copy, and VIRTUAL is the
+default device. The logs go to `<data_dir>/blackbox` (`fpv_blackbox_dir`),
+one per flight as on a flight controller with an SD card: `LOG00001.BFL`
+upward, opened on arming and closed on disarming.
+
+* Patch `0021` gives the file device its folder (upstream writes to the
+  working directory), opens files in binary mode for Windows, closes a log
+  left open by an in-process reboot (it would keep every later log from
+  starting) and logs `vbatLatest` and `amperageLatest`: SimITL writes both
+  meters itself with no meter source set, which made the blackbox leave
+  the pack out.
+* Every EEPROM made before says NONE, which was never the player's choice:
+  the upgrade `blackbox-file-6` sets VIRTUAL once. Turning it off with
+  `set blackbox_device = NONE` stays off. Imported diffs keep skipping
+  `blackbox_device` (a real quad's SPIFLASH or SDCARD has no meaning here);
+  the logged fields and `blackbox_sample_rate` come along as usual.
+* `fpv_global_terminate` flushes a log still open, a process exit ends it,
+  so a flight cut by quitting decodes up to its last frame.
+* The size is the real firmware's: at the default 1/4 rate of the 8 kHz
+  loop about 70 KB per second (4 MB per minute). Old logs are the game's to
+  delete; libfpv never removes them.
+
+`blackbox_file` flies twice and checks two logs with Betaflight's header,
+the battery fields and the end marker; `LIBFPV_TEST_BLACKBOX_OUT=<folder>`
+keeps them. `blackbox_decode` (betaflight/blackbox-tools) reads them
+without a failed frame, with the pack sagging from 25.2 to 23.8 V at 34 A.
+Its count of "missing iterations" (75 % at 1/4 rate) is the decoder's: a
+real Betaflight 2025.12 log at 1/2 rate shows 50 %.
+
 ### D14. Overlay: libfpv is a "legacy" ImGui backend
 
 Dear ImGui 1.92 supports dynamic font atlases (`RendererHasTextures`), but

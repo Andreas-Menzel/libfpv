@@ -87,7 +87,7 @@ struct Lib {
     bool initialized = false;
     bool everInitialized = false;
     fpv_global_config config{};
-    std::string dataDir, presetDir, eepromDir;
+    std::string dataDir, presetDir, eepromDir, blackboxDir;
     std::string hostName, hostBuild, hostUrl;  // fpv_global_config.host_*, About tab
     CoordConverter conv;
 

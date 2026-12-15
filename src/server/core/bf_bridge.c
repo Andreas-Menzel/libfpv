@@ -15,6 +15,8 @@
 
 #include "platform.h"
 
+#include "blackbox/blackbox.h"
+#include "blackbox/blackbox_virtual.h"
 #include "cli/cli.h"
 #include "config/config.h"
 #include "drivers/serial.h"
@@ -275,6 +277,25 @@ int bfb_switch_eeprom(const char *path)
         resetEEPROM();
     }
     return existed;
+}
+
+void bfb_blackbox_set_dir(const char *path)
+{
+    blackboxVirtualSetDirectory(path);
+}
+
+void bfb_blackbox_flush(int close)
+{
+    if (close) {
+        blackboxVirtualEndLog();
+    } else {
+        blackboxVirtualFlush();
+    }
+}
+
+int bfb_blackbox_logging(void)
+{
+    return blackboxMayEditConfig() ? 0 : 1;
 }
 
 void bfb_reboot(void)

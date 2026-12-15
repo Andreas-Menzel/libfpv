@@ -1046,6 +1046,28 @@ fpv_portals_set(&l, 1);   /* whenever a portal opens, moves or closes; NULL, 0 =
   carries nothing. With 1 kg rigidly under a 5" freestyle quad, a
   full-throttle climb is about a third of the bare quad's.
 
+## Blackbox logs
+
+Betaflight's blackbox writes a log of every flight, as on a flight
+controller with an SD card: `LOG00001.BFL` upward in the folder
+`fpv_blackbox_dir` names (`<data_dir>/blackbox`). A log starts on arming
+and ends on disarming; Blackbox Explorer, PIDtoolbox and `blackbox_decode`
+read it as they read a real quad's.
+
+```c
+char dir[1024];
+if (fpv_blackbox_dir(dir, sizeof dir) == FPV_OK) { /* show it, or copy files from it */ }
+```
+
+- Offer the pilot the folder (open it in the file browser) or copy a log
+  out with a save dialog. The newest file is still being written while the
+  drone is armed.
+- A log is about 4 MB per minute of flight. libfpv never deletes logs:
+  keep the folder in check yourself, for example the newest 50.
+- Betaflight's CLI decides the rest: `set blackbox_device = NONE` turns
+  logging off, `blackbox_sample_rate` and `blackbox_disable_*` set what is
+  logged.
+
 ## The About tab: name your build
 
 F8 > About shows libfpv's build (version, commit, dirty flag, dates,

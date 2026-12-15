@@ -427,7 +427,7 @@ void testEepromUpgrade() {
     CHECK(aux.find("aux 3 35 3") == std::string::npos, "removed turtle switch stays removed");
     CHECK(aux.find(" 28 4 ") == std::string::npos, "removed air mode switch stays removed");
     // an EEPROM upgraded for turtle only gets just the new switches
-    cli("aux 6 0 0 900 900 0 0\nsave");
+    cli("aux 6 0 0 900 900 0 0\nset blackbox_device = NONE\nsave");  // as every EEPROM before D45
     activate(other.c_str());
     for (auto &e : fs::directory_iterator(marker)) {
         if (e.path().extension() != ".upgrade") continue;
@@ -438,6 +438,15 @@ void testEepromUpgrade() {
     CHECK(aux.find("aux 3 35 3") == std::string::npos, "turtle not re-added after turtle-2");
     CHECK(aux.find(" 28 4 1700 2100") != std::string::npos, "air mode switch added after turtle-2: %s", aux.c_str());
     CHECK(aux.find(" 19 5 1700 2100") != std::string::npos, "OSD switch added after turtle-2: %s", aux.c_str());
+    // the blackbox had no device before it wrote files (D45)
+    CHECK(cli("get blackbox_device").find("blackbox_device = VIRTUAL") != std::string::npos,
+          "old EEPROM writes the blackbox to files: %s", cli("get blackbox_device").c_str());
+    cli("set blackbox_device = NONE\nsave");  // the player turns it off
+    activate(other.c_str());
+    activate(first.c_str());
+    CHECK(cli("get blackbox_device").find("blackbox_device = NONE") != std::string::npos,
+          "a blackbox turned off stays off");
+    cli("set blackbox_device = VIRTUAL\nsave");
     // the simulated GPS is always on (D22)
     cli("feature -GPS\nsave");
     activate(other.c_str());
@@ -445,6 +454,69 @@ void testEepromUpgrade() {
     std::string features = cli("feature");
     features = features.substr(0, features.find('\n'));
     CHECK(features.find("GPS") != std::string::npos, "GPS feature restored: %s", features.c_str());
+}
+
+// Betaflight's blackbox writes one log per flight into fpv_blackbox_dir (D45):
+// it starts on arming, ends on disarming and is Betaflight's own format.
+void testBlackboxFile() {
+    namespace fs = std::filesystem;
+    char dir[1024];
+    CHECK(fpv_blackbox_dir(dir, 3) == FPV_ERROR_INVALID_ARGUMENT, "a too small buffer must fail");
+    CHECK(fpv_blackbox_dir(dir, sizeof dir) == FPV_OK, "blackbox dir: %s", fpv_last_error());
+    CHECK(fs::path(dir) == fs::path(g_dataDir) / "blackbox", "blackbox dir is <data_dir>/blackbox: %s", dir);
+    auto logs = [&] {
+        std::vector<fs::path> out;
+        std::error_code ec;
+        for (auto &e : fs::directory_iterator(dir, ec))
+            if (e.path().extension() == ".BFL") out.push_back(e.path());
+        std::sort(out.begin(), out.end());
+        return out;
+    };
+    const size_t before = logs().size();
+    Host h(fpv_coords_preset(FPV_COORDS_Y_UP_RIGHT_HANDED, 1));
+    loadWorld(makeLevel(h, 100, 0));
+    Session s;
+    float p[3];
+    h.pos(0, 0, 0, p);
+    s.spawn(p);
+    s.run(0.5f);
+    CHECK(logs().size() == before, "no log before arming");
+    for (int flight = 0; flight < 2; flight++) {
+        s.arm();
+        CHECK(s.armed(), "arms (%s)", s.f.arming_disable_text);
+        s.rc.ch[2] = 0.3f;
+        s.run(2.0f);
+        s.rc.ch[2] = -1;
+        s.rc.ch[4] = -1;
+        s.run(0.5f);
+        CHECK(!s.armed(), "disarms");
+    }
+    std::vector<fs::path> after = logs();
+    CHECK(after.size() == before + 2, "one log per flight: %zu before, %zu after", before, after.size());
+    if (after.size() < 2) return;
+    for (size_t i = after.size() - 2; i < after.size(); i++) {
+        std::ifstream in(after[i], std::ios::binary);
+        std::string log((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        CHECK(log.rfind("H Product:Blackbox flight data recorder", 0) == 0, "Betaflight log header in %s",
+              after[i].filename().string().c_str());
+        CHECK(log.find("H Firmware revision:Betaflight") != std::string::npos, "firmware named in the header");
+        // the simulator feeds the battery meters itself: the pack is logged too
+        CHECK(log.find("vbatLatest") != std::string::npos && log.find("amperageLatest") != std::string::npos,
+              "battery voltage and current are logged");
+        // two seconds at Betaflight's default rate are well over 20 KB of frames
+        CHECK(log.size() > 20000, "%s holds the flight: %zu bytes", after[i].filename().string().c_str(),
+              log.size());
+        CHECK(log.find("End of log") != std::string::npos, "%s is closed on disarming",
+              after[i].filename().string().c_str());
+    }
+    CHECK(after[after.size() - 2].filename() < after.back().filename(), "numbered upward");
+    // LIBFPV_TEST_BLACKBOX_OUT=<folder> keeps the logs, to check them with
+    // blackbox_decode or Blackbox Explorer (the test's folder is removed)
+    if (const char *out = std::getenv("LIBFPV_TEST_BLACKBOX_OUT")) {
+        std::error_code ec;
+        for (size_t i = after.size() - 2; i < after.size(); i++)
+            fs::copy_file(after[i], fs::path(out) / after[i].filename(), fs::copy_options::overwrite_existing, ec);
+    }
 }
 
 // The game's default diff goes on top of a new EEPROM, keeping the preset's
@@ -4461,6 +4533,7 @@ int main(int argc, char **argv) {
         {"turtle", testTurtle},
         {"camera_clearance", testCameraClearance},
         {"eeprom_upgrade", testEepromUpgrade},
+        {"blackbox_file", testBlackboxFile},
         {"default_diff", testDefaultDiff},
         {"second_drone_rejected", testSecondDroneRejected},
         {"hover", testHover},

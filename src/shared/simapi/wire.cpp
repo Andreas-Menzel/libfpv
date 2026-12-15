@@ -74,11 +74,11 @@ void get(Reader &r, DronePreset &p) {
 }
 
 void put(Writer &w, const ServerConfig &c) {
-    pack(w, c.eepromDir, c.preset, c.defaultDiff, c.configurator, c.configuratorPort, c.threaded, c.simRateHz,
+    pack(w, c.eepromDir, c.blackboxDir, c.preset, c.defaultDiff, c.configurator, c.configuratorPort, c.threaded, c.simRateHz,
          c.autoPauseSeconds);
 }
 void get(Reader &r, ServerConfig &c) {
-    unpack(r, c.eepromDir, c.preset, c.defaultDiff, c.configurator, c.configuratorPort, c.threaded, c.simRateHz,
+    unpack(r, c.eepromDir, c.blackboxDir, c.preset, c.defaultDiff, c.configurator, c.configuratorPort, c.threaded, c.simRateHz,
            c.autoPauseSeconds);
 }
 

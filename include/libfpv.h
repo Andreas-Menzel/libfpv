@@ -263,6 +263,16 @@ FPV_API void fpv_global_terminate(void);
 
 FPV_API int fpv_is_initialized(void);
 
+/* The folder Betaflight's blackbox writes its logs to: <data_dir>/blackbox.
+ * One file per flight, LOG00001.BFL upward, in Betaflight's own format (for
+ * Blackbox Explorer and blackbox_decode): a log starts on arming and ends on
+ * disarming, and fpv_global_terminate ends one still open. The blackbox is
+ * Betaflight's own, so its CLI settings apply (blackbox_sample_rate, the
+ * logged fields; blackbox_device VIRTUAL is the file device and the default,
+ * NONE turns it off). Writes the UTF-8 path with its terminating zero into
+ * out. FPV_ERROR_INVALID_ARGUMENT when out_size is too small. */
+FPV_API fpv_result fpv_blackbox_dir(char *out, uint32_t out_size);
+
 /* ===========================================================================
  * World collision
  *

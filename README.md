@@ -29,6 +29,9 @@ engine or mod loader.
   rates, modes, filters and arming behave as they do on a real quad. Betaflight
   Configurator can connect over WebSocket (`ws://localhost:5761`). The Betaflight
   CLI is available in-process, and `diff all` from a real quad can be imported.
+- **Blackbox logs.** Betaflight's blackbox writes a log of every flight
+  (`LOG00001.BFL`, `fpv_blackbox_dir`) that Blackbox Explorer and PIDtoolbox
+  read like a real quad's.
 - **Physics presets.** Frame, motor, propeller, battery, VTX and camera are
   set in JSON presets (`assets/presets/`), with a separate EEPROM for each quad.
   Players can turn off the battery drain and the prop and motor damage.

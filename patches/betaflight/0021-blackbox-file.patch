@@ -1,0 +1,80 @@
+diff --git a/src/main/blackbox/blackbox.c b/src/main/blackbox/blackbox.c
+index 1024dffe4..1d8bfc371 100644
+--- a/src/main/blackbox/blackbox.c
++++ b/src/main/blackbox/blackbox.c
+@@ -547,11 +547,19 @@ static bool testBlackboxConditionUncached(flightLogFieldCondition_e condition)
+         return false;
+ #endif
+ 
++#if defined(SIMULATOR_BUILD)
++    // libfpv: the simulator writes both meters itself (no meter source is
++    // set), so the pack's voltage and current are always there to log
++    case CONDITION(VBAT):
++    case CONDITION(AMPERAGE_ADC):
++        return isFieldEnabled(FIELD_SELECT(BATTERY));
++#else
+     case CONDITION(VBAT):
+         return (batteryConfig()->voltageMeterSource != VOLTAGE_METER_NONE) && isFieldEnabled(FIELD_SELECT(BATTERY));
+ 
+     case CONDITION(AMPERAGE_ADC):
+         return (batteryConfig()->currentMeterSource != CURRENT_METER_NONE) && (batteryConfig()->currentMeterSource != CURRENT_METER_VIRTUAL) && isFieldEnabled(FIELD_SELECT(BATTERY));
++#endif
+ 
+     case CONDITION(RANGEFINDER):
+ #ifdef USE_RANGEFINDER
+diff --git a/src/main/blackbox/blackbox_virtual.c b/src/main/blackbox/blackbox_virtual.c
+index 7a5a76e6b..78898b8b4 100644
+--- a/src/main/blackbox/blackbox_virtual.c
++++ b/src/main/blackbox/blackbox_virtual.c
+@@ -33,11 +33,24 @@
+ 
+ static FILE *blackboxVirtualFile = NULL;
+ static int32_t largestLogFileNumber = 0;
++// libfpv: the folder the logs go to (the host's data folder), "." if unset
++static char blackboxVirtualDir[1024] = ".";
++
++void blackboxVirtualSetDirectory(const char *path)
++{
++    snprintf(blackboxVirtualDir, sizeof(blackboxVirtualDir), "%s", (path && path[0]) ? path : ".");
++}
++
++bool blackboxVirtualEndLog(void);
+ 
+ bool blackboxVirtualOpen(void)
+ {
+     const size_t log_name_length = strlen(LOGFILE_PREFIX) + 5 + strlen(LOGFILE_SUFFIX) + 1; //file name template: LOG00001.BFL
+-    DIR *dir = opendir(".");
++    // libfpv: a log left open by an in-process reboot (a reboot does not
++    // stop the blackbox) would keep every later log from starting
++    blackboxVirtualEndLog();
++    largestLogFileNumber = 0;
++    DIR *dir = opendir(blackboxVirtualDir);
+     if (!dir) {
+         return false; // Failed to open directory
+     }
+@@ -87,10 +100,9 @@ bool blackboxVirtualBeginLog(void)
+     if (blackboxVirtualFile != NULL) {
+         return false;
+     }
+-    const size_t name_buffer_length = snprintf(NULL, 0, "%s%05u.%s", LOGFILE_PREFIX, (largestLogFileNumber + 1) % 100000, LOGFILE_SUFFIX);
+-    char filename[name_buffer_length];
+-    snprintf(filename, sizeof(filename), "%s%05u.%s", LOGFILE_PREFIX, (largestLogFileNumber + 1) % 100000, LOGFILE_SUFFIX);
+-    blackboxVirtualFile = fopen(filename, "w");
++    char filename[sizeof(blackboxVirtualDir) + 16];
++    snprintf(filename, sizeof(filename), "%s/%s%05u.%s", blackboxVirtualDir, LOGFILE_PREFIX, (unsigned)((largestLogFileNumber + 1) % 100000), LOGFILE_SUFFIX);
++    blackboxVirtualFile = fopen(filename, "wb");
+     if (blackboxVirtualFile != NULL) {
+         largestLogFileNumber++;
+     }
+diff --git a/src/main/blackbox/blackbox_virtual.h b/src/main/blackbox/blackbox_virtual.h
+index 770bfc3c7..d0681ee31 100644
+--- a/src/main/blackbox/blackbox_virtual.h
++++ b/src/main/blackbox/blackbox_virtual.h
+@@ -25,6 +25,7 @@
+ #error "USE_BLACKBOX_VIRTUAL valid for SITL build only"
+ #endif
+ 
++void blackboxVirtualSetDirectory(const char *path);
+ bool blackboxVirtualOpen(void);
+ void blackboxVirtualPutChar(uint8_t value);
+ void blackboxVirtualWrite(const uint8_t *buffer, uint32_t len);
