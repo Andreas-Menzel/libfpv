@@ -123,7 +123,7 @@ for v1.
   canvas the goggles announce (`osdHdCanvasCols/Rows`, 53 × 20 unless the
   host sets another); `StateOutput` carries the 53-wide buffer and the
   canvas. The target defines `USE_OSD_HD` too (D15).
-* `0027-ws-serial-ring-thread-safe.patch`: long CLI replies over the
+* `0028-ws-serial-ring-thread-safe.patch`: long CLI replies over the
   Configurator's WebSocket (`get` is about 32 kB, the transmit ring 1400
   bytes) came back corrupted or cut off; the Betaflight App's CLI
   autocomplete (`help`, `dump`, `get`) then hung. `lws_write()` writes the
@@ -142,7 +142,7 @@ for v1.
   instead of discarding what it holds. Test: `configurator_cli` fetches
   `get` 20 times over the WebSocket and compares every setting line with
   `fpv_cli_exec`.
-* `0028-ws-client-closed-on-reboot.patch`: a reboot of Betaflight
+* `0029-ws-client-closed-on-reboot.patch`: a reboot of Betaflight
   (`systemReset`, in-process) closes the Configurator's connection once the
   new boot has opened its ports, as a board's USB serial port disappears
   when it reboots. The Betaflight App's reboot handling (after `save` or
