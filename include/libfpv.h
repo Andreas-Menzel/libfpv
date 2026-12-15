@@ -421,6 +421,17 @@ FPV_API fpv_result fpv_drone_damage_props(fpv_drone *drone, int32_t motor_index,
  * when the drone is heard from the pilot), host coords of the feet. For a
  * game whose character walks while the drone flies (FPV_VIEW_PILOT). */
 FPV_API fpv_result fpv_drone_set_pilot_position(fpv_drone *drone, const float position[3]);
+/* Extra path loss the game puts on the links, dB, 0 or more (0, the
+ * default: none), on top of distance, ground and obstacles: the video link
+ * loses `video_db`, the RC link `rc_db`. For the edge of a game's world,
+ * jamming or a tunnel the collision does not cover; giving the RC link less
+ * than the video lets the picture go first. With the RC link off (a perfect
+ * link) `rc_db` does not weaken it, but from FPV_LINK_LOSS_CUT_DB on no
+ * packet arrives: Betaflight shows RXLOSS and goes to failsafe, as it would
+ * with the link on. Kept across resets until set again; a new drone
+ * (fpv_drone_create) starts without. */
+#define FPV_LINK_LOSS_CUT_DB 100.0f
+FPV_API fpv_result fpv_drone_set_link_loss(fpv_drone *drone, float video_db, float rc_db);
 /* Switches the physical preset (frame, motors, props, battery, camera). */
 FPV_API fpv_result fpv_drone_set_preset(fpv_drone *drone, const char *preset);
 

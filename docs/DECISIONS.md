@@ -1158,6 +1158,29 @@ without a failed frame, with the pack sagging from 25.2 to 23.8 V at 34 A.
 Its count of "missing iterations" (75 % at 1/4 rate) is the decoder's: a
 real Betaflight 2025.12 log at 1/2 rate shows 50 %.
 
+### D46. The game's extra link loss (`fpv_drone_set_link_loss`)
+
+A game that wants the links to fade at the edge of its world (On Spot: past
+a map's bounds) could only move the pilot position further away. That puts
+the same extra path loss on both links, and the RC link at 2.4 GHz, with
+its lower antenna gain and ground loss near the ground, then often goes
+before the video: the sticks die while the picture is still clear. With the
+RC link off, nothing ever cut the sticks.
+
+Decision: `fpv_drone_set_link_loss(drone, video_db, rc_db)` adds a separate
+loss to each link's budget (after the obstruction filter, so it follows
+the game at once). With the RC link off, `rc_db` from
+`FPV_LINK_LOSS_CUT_DB` (100 dB, more than any mode's budget at a few
+metres) on drops every packet, so RXLOSS and failsafe come as they would
+with the link on; below it the perfect link stays perfect. The respawn
+grace (1 s after a reset) holds for the cut too. The loss stays across
+resets, the game sets it back to 0; a new drone starts without it.
+
+Tested (`link_loss`): 80 dB on the video takes the picture of a drone 20 m
+away and leaves the sticks; 90 dB on the RC link (on) drops LQ to 0 and
+goes to failsafe; with the link off, 99 dB changes nothing and 100 dB goes
+to failsafe; 0 brings both back.
+
 ### D14. Overlay: libfpv is a "legacy" ImGui backend
 
 Dear ImGui 1.92 supports dynamic font atlases (`RendererHasTextures`), but

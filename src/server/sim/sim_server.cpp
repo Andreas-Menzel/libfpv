@@ -448,6 +448,10 @@ void SimServer::setPilotPosition(Vec3 pos) {
     m_runner.call([&] { m_flight.setPilotPosition(pos); });
 }
 
+void SimServer::setLinkLoss(float videoDb, float rcDb) {
+    m_runner.call([&] { m_flight.setLinkLoss(videoDb, rcDb); });
+}
+
 void SimServer::push(Vec3 velocity, bool replace) {
     m_runner.call([&] { m_flight.push(velocity, replace); });
 }

@@ -44,6 +44,7 @@ public:
     void repair() override;
     void damageProps(int motor, float amount) override;
     void setPilotPosition(Vec3 pos) override;
+    void setLinkLoss(float videoDb, float rcDb) override;
     void push(Vec3 velocity, bool replace) override;
     void setCargo(const Cargo &cargo) override;
     void setPortals(const std::vector<PortalLink> &links) override;

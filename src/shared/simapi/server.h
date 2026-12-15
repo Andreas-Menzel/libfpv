@@ -102,6 +102,8 @@ public:
     virtual void repair() = 0;
     virtual void damageProps(int motor, float amount) = 0;
     virtual void setPilotPosition(Vec3 pos) = 0;
+    // The game's extra loss on the video and RC links, dB (fpv_drone_set_link_loss).
+    virtual void setLinkLoss(float videoDb, float rcDb) = 0;
     virtual void push(Vec3 velocity, bool replace) = 0;
     virtual void setCargo(const Cargo &cargo) = 0;
     virtual void setPortals(const std::vector<PortalLink> &links) = 0;
