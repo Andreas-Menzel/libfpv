@@ -1090,6 +1090,43 @@ void testThirtyMetersPerSecond() {
     s.destroy();
 }
 
+// A 5" flown into a wall at 15 m/s breaks or badly damages the props that hit
+// it. The prop tips are part of the collision shape (D38): before D44 the
+// contact solver took the hit on them and its impact report also blocked the
+// prop strike test of the same step, so no hit on ordinary geometry ever
+// damaged a prop, however hard.
+void testWallCrashBreaksProps() {
+    Host h(fpv_coords_preset(FPV_COORDS_Y_UP_RIGHT_HANDED, 1));
+    loadWorld(makeLevel(h, 300, 40));
+    Session s;
+    float p[3];
+    h.pos(0, 0, 37.0f, p);  // 3 m before the wall
+    s.spawn(p, "freestyler-5");
+    s.rc.ch[5] = 1;  // ANGLE: it stays level on the way to the wall
+    s.arm();
+    CHECK(s.armed(), "armed: %s", s.f.arming_disable_text);
+    s.rc.ch[2] = 0.0f;
+    s.run(0.4f);
+    float v[3];
+    h.pos(0, 0, 15.0f, v);
+    CHECK(fpv_drone_push(s.drone, v, 1) == FPV_OK, "push: %s", fpv_last_error());
+    float hardest = 0;
+    s.run(1.5f, [&](float) {
+        for (uint32_t i = 0; i < s.f.impact_count; i++) hardest = std::max(hardest, s.f.impacts[i].speed);
+    });
+    float worst = 0;
+    int damaged = 0;
+    for (auto &m : s.f.motors) {
+        worst = std::max(worst, m.prop_damage);
+        if (m.prop_damage >= 0.5f) damaged++;
+    }
+    std::printf("    wall at 15 m/s: hit %.1f m/s, prop damage %.2f %.2f %.2f %.2f\n", hardest, s.f.motors[0].prop_damage,
+                s.f.motors[1].prop_damage, s.f.motors[2].prop_damage, s.f.motors[3].prop_damage);
+    CHECK(hardest > 8.0f, "it hit the wall hard (%.1f m/s)", hardest);
+    CHECK(damaged >= 2, "the props that hit the wall are broken or badly damaged (%d, worst %.2f)", damaged, worst);
+    s.destroy();
+}
+
 void testMotorBurnout() {
     Host h(fpv_coords_preset(FPV_COORDS_Y_UP_RIGHT_HANDED, 1));
     // A ceiling made of a prop-killing material: the drone takes off, loses
@@ -4436,6 +4473,7 @@ int main(int argc, char **argv) {
         {"air65_blackbox", testAir65Blackbox},
         {"wall_crash", testWallCrash},
         {"thirty_mps_thin_wall", testThirtyMetersPerSecond},
+        {"wall_crash_breaks_props", testWallCrashBreaksProps},
         {"motor_burnout", testMotorBurnout},
         {"respawn_from_water", testRespawnFromWater},
         {"presets", testPresets},

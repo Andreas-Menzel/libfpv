@@ -123,6 +123,7 @@ private:
     void syncPropDirection();
     void resolveContacts(float dt);
     void propStrikes(float dt);
+    void hardPropHit(const Contact &c, float approach, int motor);
     void updateGroundEffect(float out[4]);
     void updateVideo(float dt);
     // the RC link around Betaflight's step (D36)
@@ -168,6 +169,7 @@ private:
     double m_simTime = 0;
     double m_lastGroundContact = -1;
     double m_lastMotorStrike[6] = {-1, -1, -1, -1, -1, -1};  // frame, motors 0..3, cargo
+    double m_lastPropHit[4] = {-1, -1, -1, -1};  // a hard hit on the prop disc, from resolveContacts (D44)
     Vec3 m_pilotPos;
     std::mutex m_homeMutex;
     bool m_hasHome = false;

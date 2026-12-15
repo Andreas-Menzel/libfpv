@@ -1057,6 +1057,35 @@ fails.
 
 ## Presentation
 
+### D44. Hard hits on the prop disc damage the prop
+
+A pilot's logbook of On Spot counts the props a crash costs. Hard hits on
+ordinary geometry broke none, however hard: a Freestyler flown into a wall
+at 19 m/s, and one driven props first into the floor at 31 m/s, both kept
+prop damage 0.00. Only prop-killing materials and the game's
+`fpv_drone_damage_props` broke props.
+
+Cause: since D38 the prop tips are spheres of the collision shape. The
+contact solver catches a prop hitting something on them, and the impact it
+reports sets the motor's debounce time that `propStrikes` checks, at the end
+of the same step. By then the solver has also taken the closing speed out.
+So a prop that hits at speed is never tested; only slow touches are.
+
+Decision: `resolveContacts` damages the prop itself for an impact (over
+1.5 m/s) within the prop disc (`kPropDiscHalfThickness` of its plane), with
+the closing speed from before the impulses. Severity is the spin term of
+`propStrikes` (`3 · rpm / max rpm`) plus the closing speed past a hard hit
+(`kVtxHitSpeed`, 5 m/s), divided by the prop's `durability` as before;
+under 0.5 nothing happens. A stopped prop takes the knocks of a quad riding
+on a rocking car roof (`perch_moving_threaded` failed under load when every
+impact counted), but not a hard hit. Ducted props are left to the duct.
+`propStrikes` skips a prop for 20 ms after such a hit, and slow touches are
+unchanged: crash-flipped quads still keep their props (`turtle`, 0.00).
+
+Measured (`wall_crash_breaks_props`): a Freestyler 3 m before a wall, pushed
+at it with 15 m/s, hits at 12.3 m/s; the two front props end at 0.83, one
+rear prop at 0.13.
+
 ### D14. Overlay: libfpv is a "legacy" ImGui backend
 
 Dear ImGui 1.92 supports dynamic font atlases (`RendererHasTextures`), but
