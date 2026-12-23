@@ -306,7 +306,11 @@ enum fpv_material_flags {
      * longer slides off a fast turntable or blows off a moving deck. Leave
      * it off real things (cars, boats), where sliding off is right. See
      * docs/INTEGRATION.md#moving-surfaces-cars-lifts-platforms. */
-    FPV_MATERIAL_CARRIES = 1u << 3
+    FPV_MATERIAL_CARRIES = 1u << 3,
+    /* Does not block or echo the drone's sound heard from the pilot
+     * (foliage, nets, fabric). Glass does block sound: leave it unset.
+     * A high bit, clear of the flags above that count up. */
+    FPV_MATERIAL_TRANSPARENT_TO_SOUND = 1u << 16
 };
 
 typedef struct fpv_material {
