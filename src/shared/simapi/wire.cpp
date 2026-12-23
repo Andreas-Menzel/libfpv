@@ -12,7 +12,7 @@ namespace fpv {
 namespace wire {
 
 std::string protocolId() {
-    std::string id = "libfpv-wire 9 " LIBFPV_VERSION_STRING;
+    std::string id = "libfpv-wire 9.1 " LIBFPV_VERSION_STRING;
 #if defined(LIBFPV_DEV_RUNTIME)
     // A development build keeps the version of the release it follows, and
     // its messages may differ from that release's: only the server of the

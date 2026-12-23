@@ -1115,6 +1115,16 @@ FPV_API fpv_result fpv_pilot_get_config(fpv_pilot_config *config);
  * (the default). Cheap; call it every frame if home moves. */
 FPV_API fpv_result fpv_gps_set_home(const float position[3]);
 
+/* Places the host's origin on earth, so the GPS shows real coordinates:
+ * latitude and longitude of the origin in degrees (north and east
+ * positive, |latitude| <= 85) and the altitude of the origin in metres
+ * above sea level. North stays the host's forward axis: give the map with
+ * north along it. Default (never called) 0, 0, 0: the world at 0 N 0 E.
+ * Set it after loading the world, before the flight; it stays across
+ * drones and presets until changed. Betaflight's own home (the arming
+ * point) keeps its place. */
+FPV_API fpv_result fpv_gps_set_origin(double latitude, double longitude, float altitude);
+
 /* ===========================================================================
  * Wind
  *
