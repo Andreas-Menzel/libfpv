@@ -761,6 +761,7 @@ void Flight::resolveContacts(float dt) {
     for (const Item &it : items) {
         Material mat = m_world->material(it.c.material);
         if (it.motor >= 0 && (mat.flags & kMatKillsProps) && canDamage()) m_propDamage[it.motor] = 1.0f;
+        if (it.motor >= 0 && it.motor < 4 && it.approach > kImpactReportSpeed) hardPropHit(it.c, it.approach, it.motor);
         if (it.approach > kImpactReportSpeed) recordImpact(it.c, it.approach, it.accN, it.motor);
         if (it.approach > kWarheadTouchSpeed &&
             m_warhead.impact(m_simTime, m_pos, m_impactVel, it.c.point, it.c.normal, it.approach, it.c.material,
@@ -769,6 +770,31 @@ void Flight::resolveContacts(float dt) {
             break;
         }
     }
+}
+
+// A hard hit (an impact) on a prop's disc damages it like propStrikes, with
+// the closing speed from before the solver took it out (D62). The prop
+// tips are part of the collision shape (D38): the solver catches such a hit
+// on them, and its impact report then blocks propStrikes for the step, so a
+// prop hitting a wall at speed took no damage. Ducted props sit inside their
+// duct and are left to the duct.
+void Flight::hardPropHit(const Contact &c, float approach, int motor) {
+    if (m_preset.physics.ductThrustGain > 0 || m_propDamage[motor] >= 1.0f) return;
+    Mat3 rot = toMat3(m_rot);
+    const Vec3 &lp = m_preset.physics.quadMotorPos[motor];
+    Vec3 hub = m_pos + rot * Vec3{lp.x, lp.y, lp.z};
+    if (std::fabs(dot(c.point - hub, rot.col(1))) > kPropDiscHalfThickness) return;  // the bell or the body, not the prop
+    if (m_simTime - m_lastPropHit[motor] < 0.02) return;
+    m_lastPropHit[motor] = m_simTime;
+    const StateOutput &out = SimITL::Sim::getInstance().getStateUpdate();
+    float spin = std::fabs(out.motorRpm[motor]) / std::max(1000.0f, m_preset.physics.propMaxRpm);
+    // a stopped prop takes knocks (a quad riding on a rocking car roof);
+    // only the part of the hit past a hard one (kVtxHitSpeed) counts on top
+    // of its spin
+    float severity = spin * 3.0f + std::max(0.0f, approach - kVtxHitSpeed);
+    if (severity < 0.5f) return;
+    if (canDamage())
+        m_propDamage[motor] = std::min(1.0f, m_propDamage[motor] + severity / std::max(1.0f, m_preset.collision.propDurability));
 }
 
 // Propeller discs touching geometry damage the props.
@@ -812,7 +838,7 @@ void Flight::propStrikes(float dt) {
                 ms.rpm = 0.0f;
                 ms.escStartTime = 0.0f;
             }
-            if (m_simTime - m_lastMotorStrike[i + 1] < 0.02) continue;
+            if (m_simTime - m_lastMotorStrike[i + 1] < 0.02 || m_simTime - m_lastPropHit[i] < 0.02) continue;
             Vec3 r = c.point - m_pos;
             Vec3 v = m_vel + cross(m_angVel, r) - c.surfaceVel;
             float closing = std::max(0.0f, -dot(v, c.normal));
