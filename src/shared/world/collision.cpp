@@ -660,8 +660,8 @@ size_t CollisionWorld::sphereContacts(Vec3 c, float r, double simTime, const std
 
 // Caller must hold mutex().
 bool CollisionWorld::raycast(Vec3 o, Vec3 d, float maxDist, double simTime, float &outT, Vec3 &outN,
-                             uint8_t &outMat, uint32_t &outObj, bool forVideo) const {
-    uint32_t skip = forVideo ? kMatTransparentToVideo : kMatNoCollision;
+                             uint8_t &outMat, uint32_t &outObj, bool forVideo, uint32_t alsoSkip) const {
+    uint32_t skip = (forVideo ? kMatTransparentToVideo : kMatNoCollision) | alsoSkip;
     bool any = false;
     float best = maxDist;
     if (m_static) {
@@ -699,6 +699,7 @@ bool CollisionWorld::raycast(Vec3 o, Vec3 d, float maxDist, double simTime, floa
         for (const Contact &p0 : m_proxyPlanes) {
             Contact p;
             if (!proxyPlaneAt(p0, simTime, p)) continue;
+            if (m_materials[p.material].flags & alsoSkip) continue;
             float denom = dot(d, p.normal);
             if (denom >= -1e-6f) continue;
             float t = dot(p.point - o, p.normal) / denom;

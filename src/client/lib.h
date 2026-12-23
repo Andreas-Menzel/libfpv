@@ -242,6 +242,9 @@ struct Lib {
         float reflectors = 0;      // share of the directions with a wall near
         float echoDistance = 0;    // mean distance to those walls, m
         float roomSize = 0;        // mean distance to all surfaces probed, m
+        float farEchoPath = 0;     // m, drone -> the far reflector -> ear (heard from the pilot)
+        float farEchoStrength = 0; // its reflection (0 = none): coefficient times how squarely it faces the ear
+        int farEchoDir = -1;       // the probe direction it was found in (kept unless another is clearly better)
         bool valid = false;
     } hearingProbe;
 
