@@ -120,12 +120,6 @@ for v1.
 * `0031-dshot-motors.patch`: DShot ESCs for the simITL target. The rpm
   telemetry of `0021` only comes back with bidirectional DShot
   (`dshot_bidir = ON`), as from real ESCs (D48).
-* `0026-osd-hd-canvas.patch`: the fake OSD displayport's buffers hold the
-  HD canvas (53 × 20) and it draws on the canvas of the video system: the
-  analog 30 × 16 (13 rows on NTSC) or, with `vcd_video_system = HD`, the
-  canvas the goggles announce (`osdHdCanvasCols/Rows`, 53 × 20 unless the
-  host sets another); `StateOutput` carries the 53-wide buffer and the
-  canvas. The target defines `USE_OSD_HD` too (D15).
 * `0035-ws-serial-ring-thread-safe.patch`: long CLI replies over the
   Configurator's WebSocket (`get` is about 32 kB, the transmit ring 1400
   bytes) came back corrupted or cut off; the Betaflight App's CLI
@@ -1447,6 +1441,29 @@ unchanged: crash-flipped quads still keep their props (`turtle`, 0.00).
 Measured (`wall_crash_breaks_props`): a Freestyler 3 m before a wall, pushed
 at it with 15 m/s, hits at 12.3 m/s; the two front props end at 0.83, one
 rear prop at 0.13.
+
+### D65. The game's extra link loss (`fpv_drone_set_link_loss`)
+
+A game that wants the links to fade at the edge of its world (On Spot: past
+a map's bounds) could only move the pilot position further away. That puts
+the same extra path loss on both links, and the RC link at 2.4 GHz, with
+its lower antenna gain and ground loss near the ground, then often goes
+before the video: the sticks die while the picture is still clear. With the
+RC link off, nothing ever cut the sticks.
+
+Decision: `fpv_drone_set_link_loss(drone, video_db, rc_db)` adds a separate
+loss to each link's budget (after the obstruction filter, so it follows
+the game at once). With the RC link off, `rc_db` from
+`FPV_LINK_LOSS_CUT_DB` (100 dB, more than any mode's budget at a few
+metres) on drops every packet, so RXLOSS and failsafe come as they would
+with the link on; below it the perfect link stays perfect. The respawn
+grace (1 s after a reset) holds for the cut too. The loss stays across
+resets, the game sets it back to 0; a new drone starts without it.
+
+Tested (`link_loss`): 80 dB on the video takes the picture of a drone 20 m
+away and leaves the sticks; 90 dB on the RC link (on) drops LQ to 0 and
+goes to failsafe; with the link off, 99 dB changes nothing and 100 dB goes
+to failsafe; 0 brings both back.
 
 ### D14. Overlay: libfpv is a "legacy" ImGui backend
 

@@ -48,6 +48,7 @@ public:
     void replaceProps() override;
     void damageProps(int motor, float amount) override;
     void setPilotPosition(Vec3 pos) override;
+    void setLinkLoss(float videoDb, float rcDb) override;
     void push(Vec3 velocity, bool replace) override;
     void setGravity(Vec3 gravity) override;
     void setCargo(const Cargo &cargo) override;

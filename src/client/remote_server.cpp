@@ -272,6 +272,7 @@ public:
     void replaceProps() override { post(wire::kReplaceProps); }
     void damageProps(int motor, float amount) override { post(wire::kDamageProps, motor, amount); }
     void setPilotPosition(Vec3 pos) override { post(wire::kSetPilotPosition, pos); }
+    void setLinkLoss(float videoDb, float rcDb) override { post(wire::kSetLinkLoss, videoDb, rcDb); }
     void push(Vec3 velocity, bool replace) override { post(wire::kPush, velocity, replace); }
     void setGravity(Vec3 gravity) override { post(wire::kSetGravity, gravity); }
     void setCargo(const Cargo &cargo) override { post(wire::kSetCargo, cargo); }

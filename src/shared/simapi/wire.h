@@ -71,6 +71,7 @@ enum Op : uint16_t {
     kSetBootLogoOnSpawn,
     kSetHostObstruction,
     kSetGravity,
+    kSetLinkLoss,
     // the collision world
     kWorldSetMaterial,
     kWorldLoadStatic,
