@@ -120,6 +120,31 @@ for v1.
 * `0031-dshot-motors.patch`: DShot ESCs for the simITL target. The rpm
   telemetry of `0021` only comes back with bidirectional DShot
   (`dshot_bidir = ON`), as from real ESCs (D48).
+* `0026-osd-hd-canvas.patch`: the fake OSD displayport's buffers hold the
+  HD canvas (53 × 20) and it draws on the canvas of the video system: the
+  analog 30 × 16 (13 rows on NTSC) or, with `vcd_video_system = HD`, the
+  canvas the goggles announce (`osdHdCanvasCols/Rows`, 53 × 20 unless the
+  host sets another); `StateOutput` carries the 53-wide buffer and the
+  canvas. The target defines `USE_OSD_HD` too (D15).
+* `0035-ws-serial-ring-thread-safe.patch`: long CLI replies over the
+  Configurator's WebSocket (`get` is about 32 kB, the transmit ring 1400
+  bytes) came back corrupted or cut off; the Betaflight App's CLI
+  autocomplete (`help`, `dump`, `get`) then hung. `lws_write()` writes the
+  frame header into the `LWS_PRE` bytes before its payload, which in the
+  ring were queued bytes Betaflight had not sent yet, and Betaflight
+  wrote into those bytes again while lws sent them, so the client lost
+  the framing as well. The websocket thread now copies what is queued
+  into a frame buffer of its own and sends it in one `lws_write()` per
+  writeable callback, asking for the next callback while bytes remain.
+  Each ring index has one writing thread and is stored once with release
+  and read once with acquire order (before, the tail took a passing value
+  equal to the ring size on wrap-around, and nothing ordered the bytes
+  before their index). `wsWrite()` never overwrites a full ring: it waits
+  for the websocket thread (Betaflight's writers already wait for
+  `serialTotalTxFree`). A full receive ring drops the rest of a message
+  instead of discarding what it holds. Test: `configurator_cli` fetches
+  `get` 20 times over the WebSocket and compares every setting line with
+  `fpv_cli_exec`.
 
 ### D37. Client, server and shared code
 

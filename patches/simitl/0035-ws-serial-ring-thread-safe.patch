@@ -1,0 +1,278 @@
+diff --git a/extern/betaflightext/src/main/drivers/serial_ws.c b/extern/betaflightext/src/main/drivers/serial_ws.c
+index 6f343e6..9b62ac1 100644
+--- a/extern/betaflightext/src/main/drivers/serial_ws.c
++++ b/extern/betaflightext/src/main/drivers/serial_ws.c
+@@ -6,6 +6,8 @@
+ #include <stdint.h>
+ #include <stdio.h>
+ #include <stdlib.h>
++#include <string.h>
++#include <unistd.h>
+ 
+ #include "platform.h"
+ 
+@@ -22,6 +24,21 @@
+ #include <libwebsockets.h>
+ #endif
+ 
++// The transmit ring is shared by two threads: Betaflight's (wsWrite, the
++// only writer of txBufferHead) and the websocket thread (callback_minimal,
++// the only writer of txBufferTail). Each index is stored once, with release
++// order after the bytes it covers, and read once, with acquire order, so the
++// other thread never sees an index ahead of the data or a half-updated one.
++static inline uint32_t wsLoadIndex(const uint32_t *index)
++{
++  return __atomic_load_n(index, __ATOMIC_ACQUIRE);
++}
++
++static inline void wsStoreIndex(uint32_t *index, uint32_t value)
++{
++  __atomic_store_n(index, value, __ATOMIC_RELEASE);
++}
++
+ static int wsBasePort = 5760;
+ static bool wsEnabled = true;
+ #define BASE_PORT wsBasePort
+@@ -31,6 +48,10 @@ static wsPort_t wsSerialPorts[SERIAL_PORT_COUNT];
+ static bool wsPortInitialized[SERIAL_PORT_COUNT];
+ // ports opened by betaflight, even if their context is currently stopped
+ static bool wsPortOpened[SERIAL_PORT_COUNT];
++// What the websocket thread sends, copied out of the transmit ring: lws_write()
++// writes the frame header into the LWS_PRE bytes before the payload, which in
++// the ring would be queued bytes Betaflight has not sent yet.
++static uint8_t wsTxFrame[SERIAL_PORT_COUNT][LWS_PRE + TX_BUFFER_SIZE];
+ 
+ //protocol definition
+ 
+@@ -95,7 +116,7 @@ static int callback_minimal(struct lws *wsi, enum lws_callback_reasons reason,vo
+     fprintf(stderr, "New connection on UART%u, %d\n", wsPort->id + 1, wsPort->clientCount);
+     // the newest client gets the port; drop what was left over for an
+     // earlier one so it does not start on a half reply
+-    wsPort->port.txBufferTail = wsPort->port.txBufferHead;
++    wsStoreIndex(&wsPort->port.txBufferTail, wsLoadIndex(&wsPort->port.txBufferHead));
+     wsPort->wsi = wsi;
+     wsPort->connected = true;
+     wsPort->clientCount++;
+@@ -112,7 +133,7 @@ static int callback_minimal(struct lws *wsi, enum lws_callback_reasons reason,vo
+     if (wsPort->wsi == wsi) {
+       wsPort->wsi = NULL;
+       // nobody will read what is still queued
+-      wsPort->port.txBufferTail = wsPort->port.txBufferHead;
++      wsStoreIndex(&wsPort->port.txBufferTail, wsLoadIndex(&wsPort->port.txBufferHead));
+     }
+     fprintf(stderr, "[CLS]UART%u: %d,%d\n", wsPort->id + 1, wsPort->connected, wsPort->clientCount);
+     if (wsPort->clientCount == 0) {
+@@ -133,35 +154,33 @@ static int callback_minimal(struct lws *wsi, enum lws_callback_reasons reason,vo
+       break; // different client than last connected?
+     }
+ 
+-    if (wsPort->port.txBufferHead < wsPort->port.txBufferTail) {
+-        // send data till end of buffer
+-        int chunk = wsPort->port.txBufferSize - wsPort->port.txBufferTail;
+-        
+-        //debugBuffer((unsigned char *)&wsPort->port.txBuffer[wsPort->port.txBufferTail], chunk);
+-        m = lws_write(wsi, (unsigned char *)&wsPort->port.txBuffer[wsPort->port.txBufferTail], chunk, LWS_WRITE_BINARY);
+-        if (m < 0) {
+-          lwsl_err("ERROR %d writing to ws\n", m);
+-          break;
+-        }
+-        
+-        //advance tail by written bytes
+-        wsPort->port.txBufferTail += m;
+-        if(chunk == m){
+-          // if remainder of buffer got written reset tail to start of ring buffer
+-          wsPort->port.txBufferTail = 0;
+-        }
+-        //fprintf(stderr, "Written %d bytes\n", m);
+-    }
+-    int chunk = wsPort->port.txBufferHead - wsPort->port.txBufferTail;
+-    if (chunk){
+-      //debugBuffer((unsigned char *)&wsPort->port.txBuffer[wsPort->port.txBufferTail], chunk);
+-      m = lws_write(wsi, (unsigned char  *)&wsPort->port.txBuffer[wsPort->port.txBufferTail], chunk, LWS_WRITE_BINARY);
++    {
++      // Everything queued goes out as one frame: copied out of the ring
++      // first (see wsTxFrame), then the space is handed back to Betaflight.
++      const uint32_t size = wsPort->port.txBufferSize;
++      const uint32_t head = wsLoadIndex(&wsPort->port.txBufferHead);
++      const uint32_t tail = wsPort->port.txBufferTail;
++      const uint32_t queued = head >= tail ? head - tail : size - tail + head;
++      if (queued == 0) {
++        break;
++      }
++      uint8_t *frame = &wsTxFrame[wsPort->id][LWS_PRE];
++      const uint32_t first = queued < size - tail ? queued : size - tail;
++      memcpy(frame, &wsPort->port.txBuffer[tail], first);
++      memcpy(frame + first, wsPort->port.txBuffer, queued - first);
++      wsStoreIndex(&wsPort->port.txBufferTail, (tail + queued) % size);
++      // lws sends it whole: what the socket does not take now, lws keeps
++      // and sends before the next writeable callback
++      m = lws_write(wsi, frame, queued, LWS_WRITE_BINARY);
+       if (m < 0) {
+         lwsl_err("ERROR %d writing to ws\n", m);
+         break;
+       }
+-      wsPort->port.txBufferTail += m;
+-      //fprintf(stderr, "Written %d bytes\n", m);
++      // Betaflight may have written more meanwhile (a long CLI reply is
++      // many times the ring): keep draining without waiting for a wake
++      if (wsLoadIndex(&wsPort->port.txBufferHead) != wsPort->port.txBufferTail) {
++        lws_callback_on_writable(wsi);
++      }
+     }
+ 		break;
+ 
+@@ -176,22 +195,30 @@ static int callback_minimal(struct lws *wsi, enum lws_callback_reasons reason,vo
+       break; // different client than last connected?
+     }
+ 
+-    uint8_t * data = (uint8_t*)in;
+-    int size = len;
+-    //if(size){
+-    //  printf("rx:");
+-    //}
+-    while (size--) {
+-      //printf("%02X.", *data);
+-      wsPort->port.rxBuffer[wsPort->port.rxBufferHead] = *(data++);
+-      if (wsPort->port.rxBufferHead + 1 >= wsPort->port.rxBufferSize) {
+-          wsPort->port.rxBufferHead = 0;
+-      } else {
+-          wsPort->port.rxBufferHead++;
++    {
++      // The receive ring mirrors the transmit ring: the websocket thread
++      // writes rxBufferHead, Betaflight (wsRead) writes rxBufferTail. A full
++      // ring keeps what it holds; the rest of this message is dropped (the
++      // Configurator waits for each reply, so it never sends that much).
++      const uint8_t *data = (const uint8_t *)in;
++      const uint32_t size = wsPort->port.rxBufferSize;
++      const uint32_t tail = wsLoadIndex(&wsPort->port.rxBufferTail);
++      uint32_t head = wsPort->port.rxBufferHead;
++      size_t taken = 0;
++      for (; taken < len; taken++) {
++        const uint32_t next = head + 1 >= size ? 0 : head + 1;
++        if (next == tail) {
++          break;
++        }
++        wsPort->port.rxBuffer[head] = data[taken];
++        head = next;
++      }
++      wsStoreIndex(&wsPort->port.rxBufferHead, head);
++      if (taken < len) {
++        fprintf(stderr, "[ws-serial] UART%u receive buffer full, dropped %u bytes\n",
++                (unsigned)wsPort->id + 1, (unsigned)(len - taken));
+       }
+     }
+-    //printf("\n");
+-    // fprintf(stderr, "Read %d bytes\n", len);
+     break;
+ 
+   case LWS_CALLBACK_EVENT_WAIT_CANCELLED:
+@@ -324,20 +351,14 @@ serialPort_t *serialWsOpen(serialPortIdentifier_e identifier,
+ 
+ uint32_t wsTotalRxBytesWaiting(const serialPort_t *instance) {
+     wsPort_t *s = (wsPort_t *)instance;
+-    uint32_t count;
+-
+-    if (s->port.rxBufferHead >= s->port.rxBufferTail) {
+-        count = s->port.rxBufferHead - s->port.rxBufferTail;
+-    } else {
+-        count = s->port.rxBufferSize + s->port.rxBufferHead - s->port.rxBufferTail;
+-    }
++    const uint32_t head = wsLoadIndex(&s->port.rxBufferHead);
++    const uint32_t tail = s->port.rxBufferTail;
+ 
+-    return count;
++    return head >= tail ? head - tail : s->port.rxBufferSize + head - tail;
+ }
+ 
+ uint32_t wsTotalTxBytesFree(const serialPort_t *instance) {
+     wsPort_t *s = (wsPort_t *)instance;
+-    uint32_t bytesUsed;
+ 
+     // Without a client nothing drains the buffer, and Betaflight's blocking
+     // writes (the CLI) would spin forever. Report it empty: wsWrite() drops
+@@ -346,35 +367,28 @@ uint32_t wsTotalTxBytesFree(const serialPort_t *instance) {
+         return s->port.txBufferSize - 1;
+     }
+ 
+-    if (s->port.txBufferHead >= s->port.txBufferTail) {
+-        bytesUsed = s->port.txBufferHead - s->port.txBufferTail;
+-    } else {
+-        bytesUsed =
+-          s->port.txBufferSize + s->port.txBufferHead - s->port.txBufferTail;
+-    }
+-    uint32_t bytesFree = (s->port.txBufferSize - 1) - bytesUsed;
++    // Betaflight's blocking writers (the CLI, MSP replies) wait on this, so
++    // it must never report more than there is: each index is read once.
++    const uint32_t head = s->port.txBufferHead;
++    const uint32_t tail = wsLoadIndex(&s->port.txBufferTail);
++    const uint32_t bytesUsed =
++      head >= tail ? head - tail : s->port.txBufferSize + head - tail;
+ 
+-    return bytesFree;
++    return (s->port.txBufferSize - 1) - bytesUsed;
+ }
+ 
+ bool isWsTransmitBufferEmpty(const serialPort_t *instance) {
+   wsPort_t *s = (wsPort_t *)instance;
+-  return s->port.txBufferTail == s->port.txBufferHead;
++  return wsLoadIndex(&s->port.txBufferTail) == s->port.txBufferHead;
+ }
+ 
+ uint8_t wsRead(serialPort_t *instance) {
+   uint8_t ch;
+   wsPort_t *s = (wsPort_t *)instance;
+ 
+-  ch = s->port.rxBuffer[s->port.rxBufferTail];
+-  if (s->port.rxBufferTail + 1 >= s->port.rxBufferSize)
+-  {
+-    s->port.rxBufferTail = 0;
+-  }
+-  else
+-  {
+-    s->port.rxBufferTail++;
+-  }
++  const uint32_t tail = s->port.rxBufferTail;
++  ch = s->port.rxBuffer[tail];
++  wsStoreIndex(&s->port.rxBufferTail, tail + 1 >= s->port.rxBufferSize ? 0 : tail + 1);
+ 
+   // fprintf(stderr, "%c", ch);
+ 
+@@ -391,17 +405,28 @@ void wsWrite(serialPort_t *instance, uint8_t ch) {
+     return;
+   }
+ 
+-  // TODO: lock/thread sync ?
+-
+-  s->port.txBuffer[s->port.txBufferHead] = ch;
+-  if (s->port.txBufferHead + 1 >= s->port.txBufferSize)
+-  {
+-    s->port.txBufferHead = 0;
+-  }
+-  else
+-  {
+-    s->port.txBufferHead++;
++  const uint32_t head = s->port.txBufferHead;
++  const uint32_t next = head + 1 >= s->port.txBufferSize ? 0 : head + 1;
++  // A full ring is never overwritten: that would drop everything queued.
++  // Betaflight's writers wait for wsTotalTxBytesFree() first, so this only
++  // catches a writer that does not. Wait for the websocket thread, which
++  // drains the ring on its own; give up only if it does not move for a
++  // second (a stalled client), and then drop this byte, not the queue.
++  if (next == wsLoadIndex(&s->port.txBufferTail)) {
++    if (!s->txWakePending && s->context) {
++      s->txWakePending = true;
++      lws_cancel_service(s->context);
++    }
++    for (int waited = 0; next == wsLoadIndex(&s->port.txBufferTail); waited++) {
++      if (!s->wsi || waited >= 1000) {
++        return;
++      }
++      usleep(1000);
++    }
+   }
++
++  s->port.txBuffer[head] = ch;
++  wsStoreIndex(&s->port.txBufferHead, next);
+   // Wake the websocket thread once per reply: it sleeps in lws_service()
+   // until something happens, and the Configurator waits for each reply
+   // before it sends the next request.
