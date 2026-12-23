@@ -121,6 +121,8 @@ public:
     virtual void replaceProps() = 0;  // new propellers only: the battery stays
     virtual void damageProps(int motor, float amount) = 0;
     virtual void setPilotPosition(Vec3 pos) = 0;
+    // The game's extra loss on the video and RC links, dB (fpv_drone_set_link_loss).
+    virtual void setLinkLoss(float videoDb, float rcDb) = 0;
     virtual void push(Vec3 velocity, bool replace) = 0;
     // Gravity, internal frame, m/s^2 (default {0, -9.81, 0}). Kept across drones.
     virtual void setGravity(Vec3 gravity) = 0;
