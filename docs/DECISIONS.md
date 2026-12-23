@@ -145,6 +145,20 @@ for v1.
   instead of discarding what it holds. Test: `configurator_cli` fetches
   `get` 20 times over the WebSocket and compares every setting line with
   `fpv_cli_exec`.
+* `0036-ws-client-closed-on-reboot.patch`: a reboot of Betaflight
+  (`systemReset`, in-process) closes the Configurator's connection once the
+  new boot has opened its ports, as a board's USB serial port disappears
+  when it reboots. The Betaflight App's reboot handling (after `save` or
+  `exit` in the CLI, a reboot over MSP) marks the connection invalid and
+  waits for the port to come back. Over a connection that survived the
+  reboot it never did: its requests to the old boot were lost in the
+  reopened port's reset, its disconnect waited for a reply that never
+  came, and when the pilot later left the CLI the App sent no `exit`, so
+  Betaflight stayed in CLI mode and `fpv_cli_exec` answered `FPV_BUSY`.
+  Betaflight flushes its ports before a reboot, so its last words
+  ("Rebooting", the MSP reply) still arrive. Test: `configurator_reboot`
+  (reboot from the CLI and over MSP, then the new boot's CLI on a new
+  connection, then `fpv_cli_exec` answers).
 
 ### D37. Client, server and shared code
 
