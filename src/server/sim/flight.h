@@ -83,6 +83,9 @@ public:
     // GPS home point (internal frame). Without one, Betaflight sets home
     // where the drone arms. Any thread.
     void setHome(const Vec3 *home);
+    // Where the internal origin lies on earth (D61): degrees, metres above
+    // sea level. Any thread; applied at the next step.
+    void setGpsOrigin(double latitude, double longitude, float altitude);
 
     // Wind (any thread): the latest state from the host's probes, and a
     // blast wave that starts at the next step.
@@ -196,6 +199,8 @@ private:
     std::mutex m_homeMutex;
     bool m_hasHome = false;
     Vec3 m_home;
+    double m_originLat = 0, m_originLon = 0;  // under m_homeMutex
+    float m_originAlt = 0;
     std::mutex m_windMutex;
     WindState m_windIn;
     bool m_windChanged = false;

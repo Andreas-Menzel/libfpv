@@ -115,6 +115,11 @@ void bfb_debug_values(int16_t out[BFB_DEBUG_VALUE_COUNT]);
 /* Feeds Betaflight's virtual GPS: position (metres) and velocity (m/s) in
  * a local east/north/up frame. */
 void bfb_gps_update(float east, float north, float up, float vEast, float vNorth, float vUp);
+/* Places the local frame's origin on earth (D61): latitude and longitude in
+ * degrees, altitude in metres above sea level. Betaflight's own home (the
+ * arming point) keeps its place in the local frame. Default 0, 0, 0. Call
+ * from the simulation thread. */
+void bfb_gps_set_origin(double latitude, double longitude, double altitude);
 /* Feeds Betaflight's virtual barometer: altitude in metres. */
 void bfb_baro_update(float up);
 /* The simulated RC link's statistics (D36), like an ExpressLRS receiver
