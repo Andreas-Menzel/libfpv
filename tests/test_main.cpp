@@ -6505,6 +6505,73 @@ void testRcLink() {
 }
 
 
+// The game's extra loss (fpv_drone_set_link_loss): the video goes with its
+// share, the RC link with its own; with the RC link off, the cut stops the
+// packets all the same (RXLOSS, failsafe), and taking the loss away ends it.
+void testLinkLoss() {
+    Host h(fpv_coords_preset(FPV_COORDS_Y_UP_RIGHT_HANDED, 1));
+    loadWorld(makeLevel(h, 300, 0));
+    fpv_rc_link_config c;
+    fpv_rc_link_config_defaults(&c);
+    fpv_rc_link_state st{};
+    st.struct_size = sizeof st;
+    Session s;
+    float p[3];
+    h.pos(0, 0, 0, p);
+    s.spawn(p);
+    float pilot[3];
+    h.pos(0, 0, -20, pilot);
+    fpv_drone_set_pilot_position(s.drone, pilot);
+    CHECK(fpv_drone_set_link_loss(s.drone, -1, 0) == FPV_ERROR_INVALID_ARGUMENT, "negative loss refused");
+    CHECK(fpv_drone_set_link_loss(s.drone, NAN, 0) == FPV_ERROR_INVALID_ARGUMENT, "NaN refused");
+    s.arm();
+    s.rc.ch[2] = -0.8f;
+    s.run(2.0f);
+    float clean = s.f.video.signal_strength;
+    CHECK(clean > 0.9f && s.armed(), "20 m: a clean picture (%.2f), armed", clean);
+
+    // video only: the picture goes, the sticks stay
+    CHECK(fpv_drone_set_link_loss(s.drone, 80, 0) == FPV_OK, "set: %s", fpv_last_error());
+    bool failsafe = false;
+    s.run(2.0f, [&](float) { failsafe |= (s.f.flags & FPV_DRONE_FAILSAFE) != 0; });
+    CHECK(s.f.video.signal_strength < 0.05f, "80 dB on the video: no picture (%.2f)", s.f.video.signal_strength);
+    CHECK(!failsafe && s.armed(), "the RC link keeps going");
+
+    // the RC link on: its own loss takes it down
+    c.enabled = 1;
+    c.dynamic_power = 0;
+    fpv_rc_link_set_config(&c);
+    s.run(1.0f);
+    fpv_rc_link_get_state(&st);
+    CHECK(st.connected && st.link_quality >= 99, "link on, no RC loss: LQ %.0f", st.link_quality);
+    fpv_drone_set_link_loss(s.drone, 80, 90);
+    s.run(3.0f, [&](float) { failsafe |= (s.f.flags & FPV_DRONE_FAILSAFE) != 0; });
+    fpv_rc_link_get_state(&st);
+    CHECK(failsafe && !st.connected && st.link_quality == 0, "90 dB on the RC link: failsafe, LQ %.0f", st.link_quality);
+
+    // the link off: a perfect link up to the cut ...
+    c.enabled = 0;
+    fpv_rc_link_set_config(&c);
+    fpv_drone_set_link_loss(s.drone, 80, FPV_LINK_LOSS_CUT_DB - 1);
+    s.rc.ch[4] = -1;
+    s.run(2.0f);
+    CHECK(!(s.f.flags & FPV_DRONE_FAILSAFE), "link off below the cut: no failsafe");
+    s.arm();
+    s.rc.ch[2] = -0.8f;
+    s.run(1.0f);
+    CHECK(s.armed(), "armed again below the cut");
+    // ... and nothing from it on
+    fpv_drone_set_link_loss(s.drone, 80, FPV_LINK_LOSS_CUT_DB);
+    failsafe = false;
+    s.run(3.0f, [&](float) { failsafe |= (s.f.flags & FPV_DRONE_FAILSAFE) != 0; });
+    CHECK(failsafe, "link off, at the cut: failsafe");
+    fpv_drone_set_link_loss(s.drone, 0, 0);
+    s.run(3.0f);
+    CHECK(!(s.f.flags & FPV_DRONE_FAILSAFE), "loss gone: the failsafe ends");
+    CHECK(s.f.video.signal_strength > 0.9f, "and the picture is back (%.2f)", s.f.video.signal_strength);
+    s.destroy();
+}
+
 // --- portals, pushes, cargo, game controls -----------------------------------------
 
 // Host quaternion of the rotation that takes the host axes (right, up,
@@ -6921,6 +6988,7 @@ int main(int argc, char **argv) {
         {"raycast_ground_after_recreate", testRaycastGroundAfterRecreate},
         {"raycast_ground_held_by_reset", testRaycastGroundHeldByReset},
         {"raycast_ground_two_sided_at_spawn", testRaycastGroundTwoSidedAtSpawn},
+        {"link_loss", testLinkLoss},
         {"pinned", testPinned},
         {"real_time_overrun", testRealTimeOverrun},
         {"terminate_reinit", testTerminateReinit},

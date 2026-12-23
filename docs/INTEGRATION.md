@@ -370,6 +370,15 @@ With it on, each packet from the radio has to get through:
   jumps to the maximum when the LQ drops below 50 %, drops suddenly, or the
   telemetry is lost while armed.
 
+**The game's own loss.** `fpv_drone_set_link_loss(drone, video_db, rc_db)`
+adds a loss in dB to each link on top of all the above, for the edge of
+the game's world, jamming or anything the collision does not show. It
+stays across resets until set again (0, 0 removes it); a new drone starts
+without. Giving the video more than the RC
+link lets the picture go first. With the RC link off, `rc_db` does not
+weaken the perfect link, but from `FPV_LINK_LOSS_CUT_DB` (100) on no packet
+arrives, so RXLOSS and failsafe still come.
+
 Betaflight gets the link statistics the way it gets them from an ELRS
 receiver over CRSF. The OSD's link quality element shows `RFMD:LQ` (for
 example `29:100` at 500 Hz), and the RSSI dBm, RSNR and TX power

@@ -244,6 +244,11 @@ bool dispatch(SimServer &server, LoopbackSocket &s, uint16_t op, const std::stri
         if (wire::unpack(r, pos)) server.setPilotPosition(pos);
         return true;
     }
+    case wire::kSetLinkLoss: {
+        float video = 0, rc = 0;
+        if (wire::unpack(r, video, rc)) server.setLinkLoss(video, rc);
+        return true;
+    }
     case wire::kPush: {
         Vec3 v;
         bool replace = false;

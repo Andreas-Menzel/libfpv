@@ -1141,6 +1141,14 @@ FPV_API fpv_result fpv_drone_set_pilot_position(fpv_drone *d, const float positi
     return FPV_OK;
 }
 
+FPV_API fpv_result fpv_drone_set_link_loss(fpv_drone *d, float video_db, float rc_db) {
+    REQUIRE_DRONE(d);
+    if (!std::isfinite(video_db) || !std::isfinite(rc_db) || video_db < 0 || rc_db < 0)
+        return setError(FPV_ERROR_INVALID_ARGUMENT, "video_db and rc_db must be finite and 0 or more");
+    L.server->setLinkLoss(video_db, rc_db);
+    return FPV_OK;
+}
+
 FPV_API void fpv_set_view(fpv_view view) {
     Lib &L = lib();
     std::lock_guard<std::recursive_mutex> lock(L.mutex);

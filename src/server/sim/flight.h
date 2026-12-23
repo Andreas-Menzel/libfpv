@@ -107,6 +107,11 @@ public:
     double simTime() const { return m_simTime; }
     Vec3 pilotPosition() const { return m_pilotPos; }
     void setPilotPosition(Vec3 p) { m_pilotPos = p; }  // simulation thread
+    // The game's extra loss on each link, dB (fpv_drone_set_link_loss; simulation thread).
+    void setLinkLoss(float videoDb, float rcDb) {
+        m_extraVideoDb = videoDb;
+        m_extraRcDb = rcDb;
+    }
     // The video link's obstruction as the game's own raycast sees it (host
     // thread, frame.cpp): the loss in dB and K factor, combined with what the
     // simulation's collision world blocks. lossDb < 0: none (no host raycast).
@@ -249,6 +254,7 @@ private:
     bool m_rcChanged = true;
     RcLink m_rcLink;               // simulation thread
     float m_rcLossTarget = 0, m_rcLossDb = 0;  // obstruction, dB
+    float m_extraVideoDb = 0, m_extraRcDb = 0;  // the game's (fpv_drone_set_link_loss), dB
     float m_rcPathGain = -60, m_rcK = 10, m_rcDoppler = 0;  // from the last step's geometry
     std::atomic<float> m_hostRcLoss{-1.0f};
     RcLinkInputs m_rcInputs;       // for this step's packets

@@ -246,6 +246,7 @@ void Flight::spawn(const DronePreset &preset, Vec3 pos, Quat rot, Vec3 pilotPos)
     m_rcLink.reset(m_rcLink.config(), 0x5eed + m_teleports);  // a new drone: a fresh link
     m_rcPathGain = -60;
     m_rcLossDb = m_rcLossTarget = 0;
+    m_extraVideoDb = m_extraRcDb = 0;  // a new drone starts without the game's loss
     m_rcLastPacket = -1;
     teleport(pos, rot);
 }
@@ -966,7 +967,7 @@ void Flight::updateVideo(float dt) {
     float height = m_snap.altitude >= 0 ? m_snap.altitude : 10.0f;
     float rxDbm = powerDbm + txAntennaGainDb(toPilotLocal, m_preset.vtxShadowDb) + rxAntennaGainDb(elevation) - freeSpaceLossDb(dist) -
                   groundLossDb(dist, std::max(height, 0.1f), kVideoRxHeight) - v.lossDb - kVideoSystemLossDb -
-                  kVtxDamageLossDb * m_vtxDamage;
+                  kVtxDamageLossDb * m_vtxDamage - m_extraVideoDb;
     // low over the ground the reflection is a strong second path
     float k = v.kFactor * std::clamp(height / 3.0f, 0.3f, 1.0f);
     m_snap.videoRxDbm = rxDbm;
@@ -987,7 +988,8 @@ void Flight::updateVideo(float dt) {
     Vec3 dr = m_pos - (m_pilotPos + Vec3{0, kRcTxHeight, 0});
     float rdist = length(dr);
     m_rcPathGain = kRcTxGainDbi + rcRxAntennaGainDb(band, rotate(conj(m_rot), -dr)) - freeSpaceLossDb(rdist, lambda) -
-                   groundLossDb(rdist, std::max(height, 0.1f), kRcTxHeight, lambda) - m_rcLossDb - kRcSystemLossDb;
+                   groundLossDb(rdist, std::max(height, 0.1f), kRcTxHeight, lambda) - m_rcLossDb - kRcSystemLossDb -
+                   m_extraRcDb;
     m_rcK = k;
     m_rcDoppler = length(m_vel) / lambda;
 }
@@ -1033,7 +1035,9 @@ void Flight::updateRcLink() {
 // SimITL's packet slot (inside simitl_update): whether this packet gets
 // through. Lost: Betaflight keeps the last sticks; long enough, RXLOSS.
 bool Flight::rcPacketArrives() {
-    if (!m_rcLink.config().enabled || !m_active) return true;
+    if (!m_active) return true;
+    // a perfect link, cut by the game's loss (fpv_drone_set_link_loss)
+    if (!m_rcLink.config().enabled) return m_extraRcDb < FPV_LINK_LOSS_CUT_DB || m_simTime < m_rcImmuneUntil;
     float elapsed = m_rcLastPacket >= 0 ? (float)(m_simTime - m_rcLastPacket) : 0.0f;
     m_rcLastPacket = m_simTime;
     return m_rcLink.packet(m_rcInputs, elapsed);
