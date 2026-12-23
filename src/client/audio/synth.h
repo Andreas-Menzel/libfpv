@@ -24,6 +24,9 @@ struct Hearing {
     float groundGain = 0;
     float echoDelay = 0;      // s, extra path of a slap echo off walls near the ear
     float echoGain = 0;
+    float farEchoDelay = 0;   // s, extra path of the echo off a far reflector (rock face, hillside)
+    float farEchoGain = 0;
+    float farEchoCutoff = 20000;  // Hz, air absorption over its path (it bypasses the walls' filter)
     float reverb = 0;         // send into the reverberation
     float reverbTime = 0.5f;  // RT60, s
     float onboardReverb = 0;  // send when heard onboard (a room around the drone)
@@ -129,6 +132,10 @@ private:
     double m_delay = -1;  // the direct sound (Smoothed's value); < 0 = not started
     double m_delayStage[2] = {0, 0};
     Smoothed m_ground, m_echo;  // the extra delays of the ground's reflection and the slap echo
+    Smoothed m_farEcho;         // the far echo's extra delay
+    float m_farFade = 0;        // 0..1: the far echo fades out across a jump of its reflector, then in
+    bool m_farJump = false;
+    float m_farAir = 0;         // its own air absorption (one-pole state)
     float m_groundLp = 0;  // the ground keeps the lows of its reflection
     float m_air = 0, m_wall1 = 0, m_wall2 = 0;  // one-pole low-pass states
     float m_mix = 0;      // glides to hearing.fromPilot

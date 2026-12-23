@@ -2230,6 +2230,13 @@ move (see "Moving surfaces").
   | Concrete, asphalt, pavement (the default) | 0.55 |
   | Carpet, dirt, sand, gravel | 0.6 |
   | Rubber, rough stone, rock | 0.7 |
+- **Mark foliage and nets transparent to sound.** Heard from the pilot,
+  every surface between the pilot and the drone muffles it like a wall
+  (12 dB). Give tree crowns, bushes, nets and fabric
+  `FPV_MATERIAL_TRANSPARENT_TO_SOUND` (usually together with
+  `FPV_MATERIAL_TRANSPARENT_TO_VIDEO`), so the drone is heard through them.
+  Not glass: it blocks sound. Your raycast callback's hits on such a
+  material are looked through as well.
 
 ### Moving surfaces: cars, lifts, platforms
 
