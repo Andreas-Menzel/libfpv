@@ -1647,6 +1647,50 @@ void testIdleAttitude() {
     }
 }
 
+// A dive at zero throttle with air mode: nose straight down, camera to the
+// ground, sticks centred for 10 s. The props idle in an edgewise airflow of
+// 20-30 m/s. Rotor drag that grew with rpm instead of thrust made a
+// left/right rpm difference yaw the quad harder than the idling props'
+// torque could answer; the yaw I-term wound up and air mode lifted all
+// four motors until one ran at 100 % and the quad drew 90 A, accelerating
+// on its own (docs/DECISIONS.md D62). The motors stay near idle, the
+// attitude holds, the speed settles.
+void testZeroThrottleDive() {
+    Host h(fpv_coords_preset(FPV_COORDS_Y_UP_RIGHT_HANDED, 1));
+    loadWorld(makeLevel(h, 2000, 0));
+    float p[3];
+    h.pos(0, 900, 0, p);
+    for (const char *name : {"freestyler-5", "nomade-7", "betafpv-air65-ii"}) {
+        Session s;
+        s.spawn(p, name);
+        s.arm();
+        s.rc.ch[2] = 0.0f;  // raise the throttle once: air mode activates
+        s.run(0.3f);
+        float half = -90 / 57.3f / 2;  // nose down
+        float q[4] = {std::sin(half), 0, 0, std::cos(half)};
+        fpv_drone_reset(s.drone, p, q);
+        s.rc.ch[2] = -1.0f;
+        float maxCmd = 0, maxAmp = 0, speed8 = 0;
+        s.run(10.0f, [&](float t) {
+            if (t < 1.0f) return;  // the motors spin down from the hover
+            for (const fpv_motor_state &m : s.f.motors) maxCmd = std::max(maxCmd, m.command);
+            maxAmp = std::max(maxAmp, s.f.battery.current_amp);
+            if (std::fabs(t - 8.0f) < 0.005f) speed8 = s.f.speed_kmh;
+        });
+        const float *r = s.f.rotation;
+        float upY = 1 - 2 * (r[0] * r[0] + r[2] * r[2]);  // 0 = thrust axis level, nose down
+        std::printf("    %s: max motor command %.0f %%, max draw %.1f A, %.0f km/h at 8 s, %.0f km/h at 10 s, "
+                    "thrust axis %.0f deg off level\n",
+                    name, maxCmd * 100, maxAmp, speed8, s.f.speed_kmh, std::asin(std::fabs(upY)) * 57.3f);
+        CHECK(s.armed(), "%s still armed", name);
+        CHECK(maxCmd < 0.3f, "%s motors stay near idle in the dive: max command %.2f", name, maxCmd);
+        CHECK(std::fabs(upY) < 0.17f, "%s holds the dive attitude: up.y %.2f", name, upY);
+        CHECK(s.f.speed_kmh < speed8 + 3, "%s does not accelerate on its own: %.0f -> %.0f km/h", name, speed8,
+              s.f.speed_kmh);
+        s.destroy();
+    }
+}
+
 // Stick directions in every host convention: pitch forward flies forward,
 // roll right flies right, yaw right turns clockwise seen from above.
 void testAxes(fpv_coords_preset_id preset, float upm, const char *name) {
@@ -6455,6 +6499,7 @@ int main(int argc, char **argv) {
         {"flight_realism", testFlightRealism},
         {"high_speed_throttle_cut", testHighSpeedThrottleCut},
         {"idle_attitude", testIdleAttitude},
+        {"zero_throttle_dive", testZeroThrottleDive},
         {"battery_endurance", testBatteryEndurance},
         {"air65_blackbox", testAir65Blackbox},
         {"wall_crash", testWallCrash},
