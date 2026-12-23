@@ -3728,6 +3728,96 @@ void testSpawnOnSlope() {
 }
 
 
+// Latitude and longitude on the OSD with the host's origin placed on earth
+// (fpv_gps_set_origin, D63): north is the host's forward axis, east its right
+// axis, and Betaflight's own home keeps its place when the origin changes.
+void testGpsOrigin() {
+    Host h(fpv_coords_preset(FPV_COORDS_Y_UP_RIGHT_HANDED, 1));
+    fpv_global_terminate();
+    init(h.cs);
+    loadWorld(makeLevel(h, 600, 0));
+    Session s;
+    float p[3];
+    h.pos(0, 0, 0, p);
+    s.spawn(p);
+    // degrees shown by the element at `row` (column 1: the symbol, then an
+    // optional minus and "d.ddddddd"), NAN when there is none
+    auto degrees = [&](int row) {
+        std::string t;
+        for (int x = 2; x < 16; x++) {
+            uint8_t c = s.f.osd[row * FPV_OSD_COLS + x];
+            if ((c >= '0' && c <= '9') || c == '.') t += (char)c;
+            else if (!t.empty()) break;
+        }
+        if (t.empty()) return (double)NAN;
+        double v = std::atof(t.c_str());
+        return s.f.osd[row * FPV_OSD_COLS + 2] == '-' ? -v : v;  // SYM_HYPHEN
+    };
+    auto distance = [&](int row) {
+        std::string t;
+        for (int x = 2; x < 12; x++) {
+            uint8_t c = s.f.osd[row * FPV_OSD_COLS + x];
+            if (c >= '0' && c <= '9') t += (char)c;
+            else if (!t.empty()) break;
+        }
+        return t.empty() ? -1.0f : (float)std::atof(t.c_str());
+    };
+    auto osdPos = [](int x, int y) { return (x & 31) | ((y & 31) << 5) | (1 << 11); };
+    std::string cmd = "set osd_gps_lat_pos = " + std::to_string(osdPos(1, 3)) + "\nset osd_gps_lon_pos = " +
+                      std::to_string(osdPos(1, 4)) + "\nset osd_home_dist_pos = " + std::to_string(osdPos(1, 5)) +
+                      "\nsave";
+    char *out = nullptr;
+    CHECK(fpv_cli_exec(cmd.c_str(), &out) == FPV_OK, "osd setup: %s", fpv_last_error());
+    fpv_free(out);
+
+    CHECK(fpv_gps_set_origin(90.0, 0, 0) != FPV_OK, "latitude 90 refused");
+    CHECK(fpv_gps_set_origin(0, 181.0, 0) != FPV_OK, "longitude 181 refused");
+    CHECK(fpv_gps_set_origin(NAN, 0, 0) != FPV_OK, "NaN refused");
+
+    // Torghatten, Norway; arm at the origin
+    const double lat0 = 65.3969871, lon0 = 12.0937012;
+    CHECK(fpv_gps_set_origin(lat0, lon0, 20.0f) == FPV_OK, "set origin: %s", fpv_last_error());
+    s.rc.ch[4] = -1;
+    s.run(1.0f);
+    s.arm();
+    s.run(1.8f);
+    CHECK(s.armed(), "armed");
+    std::printf("    origin: lat %.7f lon %.7f\n", degrees(3), degrees(4));
+    CHECK(std::fabs(degrees(3) - lat0) < 2e-7 && std::fabs(degrees(4) - lon0) < 2e-7, "origin shown: %.7f %.7f",
+          degrees(3), degrees(4));
+
+    // 300 m east, 400 m north, 10 m up of the arming point. A degree of
+    // longitude is cos(lat) as long as one of latitude (Betaflight's
+    // EARTH_ANGLE_TO_CM: 111319.5 m).
+    h.pos(300, 10, 400, p);
+    fpv_drone_reset(s.drone, p, nullptr);
+    s.run(1.0f);
+    // where the drone is now (it settles from the drop), within 1e-6 degrees (11 cm)
+    const double m = 111319.5;
+    auto expLat = [&](double origin) { return origin + h.fwd(s.f.position) / m; };
+    auto expLon = [&](double origin, double latO) { return origin + h.right(s.f.position) / (m * std::cos(latO * M_PI / 180)); };
+    const double lat = expLat(lat0), lon = expLon(lon0, lat0);
+    std::printf("    300 m E, 400 m N: lat %.7f lon %.7f (expected %.7f %.7f), home %g m\n", degrees(3), degrees(4), lat,
+                lon, distance(5));
+    CHECK(std::fabs(h.fwd(s.f.position) - 400) < 1 && std::fabs(h.right(s.f.position) - 300) < 1, "drone near 300 m E, 400 m N");
+    CHECK(std::fabs(degrees(3) - lat) < 1e-6, "latitude %.7f, expected %.7f", degrees(3), lat);
+    CHECK(std::fabs(degrees(4) - lon) < 1e-6, "longitude %.7f, expected %.7f", degrees(4), lon);
+    CHECK(std::fabs(distance(5) - 500) <= 1, "home distance %g m, expected 500", distance(5));
+
+    // moving the origin keeps Betaflight's home (the arming point) in place
+    CHECK(fpv_gps_set_origin(-33.8567844, 151.2152967, 0) == FPV_OK, "move origin: %s", fpv_last_error());
+    s.run(1.0f);
+    std::printf("    Sydney: lat %.7f lon %.7f, home %g m\n", degrees(3), degrees(4), distance(5));
+    CHECK(degrees(3) < -33.85 && degrees(3) > -33.86, "southern latitude %.7f", degrees(3));
+    CHECK(std::fabs(distance(5) - 500) <= 1, "home distance %g m after moving the origin", distance(5));
+
+    // back to 0 N 0 E for the other tests
+    CHECK(fpv_gps_set_origin(0, 0, 0) == FPV_OK, "reset origin");
+    s.run(1.0f);
+    CHECK(std::fabs(degrees(3) - expLat(0)) < 1e-6, "latitude %.7f at 0 N, expected %.7f", degrees(3), expLat(0));
+    s.destroy();
+}
+
 // The GPS elements after Betaflight reboots: switching quads and importing a
 // diff reboot it in-process, and the GPS satellites element went missing
 // until the next reboot from the overlay.
@@ -6521,6 +6611,7 @@ int main(int argc, char **argv) {
         {"perch_moving_raycast", testPerchMovingRaycast},
         {"perch_explore", testPerchExplore},
         {"gps", testGps},
+        {"gps_origin", testGpsOrigin},
         {"gps_elements_after_reboot", testGpsElementsAfterReboot},
         {"osd_profiles", testOsdProfiles},
         {"osd_audio_overlay", testOsdAudioOverlay},

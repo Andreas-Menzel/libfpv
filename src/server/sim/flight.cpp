@@ -1037,6 +1037,13 @@ void Flight::setHome(const Vec3 *home) {
     if (home) m_home = *home;
 }
 
+void Flight::setGpsOrigin(double latitude, double longitude, float altitude) {
+    std::lock_guard<std::mutex> lock(m_homeMutex);
+    m_originLat = latitude;
+    m_originLon = longitude;
+    m_originAlt = altitude;
+}
+
 void Flight::setWind(WindState state) {
     std::lock_guard<std::mutex> lock(m_windMutex);
     m_windIn = std::move(state);
@@ -1154,6 +1161,10 @@ void Flight::step(float dt, const float channels[kChannelCount], bool radioLost)
     mark(m_prof.preUs);
 
     // internal X right, Y up, Z forward = east, up, north
+    {
+        std::lock_guard<std::mutex> lock(m_homeMutex);
+        bfb_gps_set_origin(m_originLat, m_originLon, m_originAlt);  // cheap when unchanged
+    }
     bfb_gps_update(m_pos.x, m_pos.z, m_pos.y, m_vel.x, m_vel.z, m_vel.y);
     bfb_baro_update(m_pos.y);
 

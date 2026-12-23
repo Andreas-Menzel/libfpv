@@ -48,7 +48,8 @@ _None for now. You can become the first one!_
   Players can turn off the battery drain and the prop and motor damage.
 - **GPS.** A simulated GPS and barometer drive Betaflight's speed, home
   arrow and distance, altitude, vario and distance-flown elements. The game
-  can set where home is with `fpv_gps_set_home`.
+  can set where home is with `fpv_gps_set_home` and, for a map of a real
+  place, where on earth it lies with `fpv_gps_set_origin`.
 - **Collisions.** The game provides static meshes, moving objects or a
   raycast callback, and libfpv reports impacts and prop damage.
 - **Wind.** The game gives its weather's wind, and the drone flies in it:

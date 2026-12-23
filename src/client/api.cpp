@@ -1455,6 +1455,17 @@ FPV_API fpv_result fpv_gps_set_home(const float position[3]) {
     return FPV_OK;
 }
 
+FPV_API fpv_result fpv_gps_set_origin(double latitude, double longitude, float altitude) {
+    REQUIRE_INIT();
+    if (!std::isfinite(latitude) || !std::isfinite(longitude) || !std::isfinite(altitude))
+        return setError(FPV_ERROR_INVALID_ARGUMENT, "GPS origin is not finite");
+    // the flat patch of earth needs a longitude scale: not at the poles
+    if (std::fabs(latitude) > 85.0) return setError(FPV_ERROR_INVALID_ARGUMENT, "latitude beyond 85 degrees");
+    if (std::fabs(longitude) > 180.0) return setError(FPV_ERROR_INVALID_ARGUMENT, "longitude beyond 180 degrees");
+    L.server->setGpsOrigin(latitude, longitude, altitude);
+    return FPV_OK;
+}
+
 // --- wind ------------------------------------------------------------------------
 
 FPV_API void fpv_wind_defaults(fpv_wind *wind) {
