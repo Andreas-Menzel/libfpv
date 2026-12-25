@@ -56,8 +56,9 @@ void get(Reader &r, std::string &s) {
 // PhysicsParams holds a vector (the battery's voltage curve), so it goes field
 // by field like the structs below.
 void put(Writer &w, const PhysicsParams &p) {
-    pack(w, p.motorKV, p.motorR, p.motorI0, p.motorRth, p.motorCth, p.motorMaxT, p.propBladeCount, p.propMaxRpm,
-         p.propAFactor, p.propTorqueFactor, p.propInertia, p.propThrustFactor, p.propHarmonic1Amp, p.propHarmonic2Amp,
+    pack(w, p.motorKV, p.motorR, p.motorI0, p.motorL, p.motorPoles, p.motorRth, p.motorCth, p.motorMaxT,
+         p.propBladeCount, p.propMaxRpm, p.propAFactor, p.propTorqueFactor, p.propInertia, p.propThrustFactor,
+         p.propHarmonic1Amp, p.propHarmonic2Amp,
          p.propPitch, p.propDiameter, p.rotorDragFactor, p.ductThrustGain, p.electronicsPower, p.rotorTurbulence,
          p.frameDragArea, p.frameDragConstant, p.quadMass, p.quadInvInertia, p.quadMotorPos, p.quadMotorDir,
          p.maxVoltageSag, p.batInternalResistance, p.batVoltageCurve, p.quadBatCellCount, p.quadBatCapacityCharged,
@@ -65,8 +66,9 @@ void put(Writer &w, const PhysicsParams &p) {
          p.ambientTemp);
 }
 void get(Reader &r, PhysicsParams &p) {
-    unpack(r, p.motorKV, p.motorR, p.motorI0, p.motorRth, p.motorCth, p.motorMaxT, p.propBladeCount, p.propMaxRpm,
-           p.propAFactor, p.propTorqueFactor, p.propInertia, p.propThrustFactor, p.propHarmonic1Amp, p.propHarmonic2Amp,
+    unpack(r, p.motorKV, p.motorR, p.motorI0, p.motorL, p.motorPoles, p.motorRth, p.motorCth, p.motorMaxT,
+           p.propBladeCount, p.propMaxRpm, p.propAFactor, p.propTorqueFactor, p.propInertia, p.propThrustFactor,
+           p.propHarmonic1Amp, p.propHarmonic2Amp,
            p.propPitch, p.propDiameter, p.rotorDragFactor, p.ductThrustGain, p.electronicsPower, p.rotorTurbulence,
            p.frameDragArea, p.frameDragConstant, p.quadMass, p.quadInvInertia, p.quadMotorPos, p.quadMotorDir,
            p.maxVoltageSag, p.batInternalResistance, p.batVoltageCurve, p.quadBatCellCount, p.quadBatCapacityCharged,

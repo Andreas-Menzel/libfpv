@@ -66,6 +66,8 @@ StateInit toStateInit(const PhysicsParams &p) {
         s.quadMotorPos[i] = toVec3F(p.quadMotorPos[i]);
         s.quadMotorDir[i] = p.quadMotorDir[i];
     }
+    s.motorL = p.motorL;
+    s.motorPoles = p.motorPoles;
     s.motorRth = p.motorRth;
     s.motorCth = p.motorCth;
     s.motorMaxT = p.motorMaxT;
