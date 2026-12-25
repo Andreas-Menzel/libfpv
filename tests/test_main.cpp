@@ -6599,7 +6599,8 @@ void testHearingFarEcho() {
     // 117 m by way of the cliff, lasts until 0.34 s)
     auto tail = [&](double &before) {
         s.arm();
-        s.run(1.0f);
+        // the probes find the cliff, the echo fades in and the motors' idle settles
+        s.run(4.0f);
         std::vector<float> out, buf(480 * 2);
         for (int i = 0; i < 260; i++) {
             fpv_audio_set_volume(i < 200 ? 1.0f : 0.0f);
