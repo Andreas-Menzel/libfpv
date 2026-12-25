@@ -947,7 +947,8 @@ void Flight::updateVideo(float dt) {
     Vec3 toPilotLocal = rotate(conj(m_rot), -d);
     float elevation = dist > 0.01f ? std::asin(std::clamp(dot(d, up()) / dist, -1.0f, 1.0f)) : 0.0f;
     float height = m_snap.altitude >= 0 ? m_snap.altitude : 10.0f;
-    float rxDbm = powerDbm + txAntennaGainDb(toPilotLocal, m_preset.vtxShadowDb) + rxAntennaGainDb(elevation) - freeSpaceLossDb(dist) -
+    float rxDbm = powerDbm + txAntennaGainDb(toPilotLocal, m_preset.vtxShadowDb, vtx.antennas) +
+                  rxAntennaGainDb(elevation, vtx.goggleAntennas) - freeSpaceLossDb(dist) -
                   groundLossDb(dist, std::max(height, 0.1f), kVideoRxHeight) - v.lossDb - kVideoSystemLossDb -
                   kVtxDamageLossDb * m_vtxDamage - m_extraVideoDb;
     // low over the ground the reflection is a strong second path

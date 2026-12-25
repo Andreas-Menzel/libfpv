@@ -6333,6 +6333,70 @@ void testVideoHostRaycast() {
     fpv_world_set_raycast_callback(nullptr, nullptr);
 }
 
+// An HD system's antennas (D34): the HD freestyler and a copy whose video
+// system has a pair of antennas on the air unit and four in the goggles.
+// With the pilot behind the drone at its height the two links are alike.
+// With the pilot up along the single antenna's axis (its null, and the
+// goggles looking steeply down, where a patch and an upright omni are weak)
+// the copy's link is much stronger.
+void testVideoAntennas() {
+    namespace fs = std::filesystem;
+    Host h(fpv_coords_preset(FPV_COORDS_Y_UP_RIGHT_HANDED, 1));
+    auto read = [](const fs::path &file) {
+        std::ifstream in(file, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    };
+    auto swap = [](std::string &text, const std::string &from, const std::string &to) {
+        size_t at = text.find(from);
+        CHECK(at != std::string::npos, "the shipped preset has %s", from.c_str());
+        if (at != std::string::npos) text.replace(at, from.size(), to);
+    };
+    fs::path presets = fs::path(g_dataDir) / "presets";
+    std::string vtx = read(presets / "vtx" / "hd-1080p-vtx.json");
+    swap(vtx, "\"name\": \"HD 1080p VTX\"", "\"name\": \"Test HD with antenna pairs\"");
+    swap(vtx, "\"fileName\": \"hd-1080p-vtx\"", "\"fileName\": \"test-hd-pairs-vtx\"");
+    swap(vtx, "\"type\": \"digital\",", "\"type\": \"digital\", \"antennas\": 2, \"goggleAntennas\": 4,");
+    std::string quad = read(presets / "quad" / "freestyler-hd-5.json");
+    swap(quad, "\"fileName\": \"freestyler-hd-5\"", "\"fileName\": \"test-hd-pairs-5\"");
+    swap(quad, "\"vtx\": \"HD 1080p VTX\"", "\"vtx\": \"Test HD with antenna pairs\"");
+    fpv_global_terminate();
+    std::ofstream(presets / "vtx" / "test-hd-pairs-vtx.json", std::ios::binary) << vtx;
+    std::ofstream(presets / "quad" / "test-hd-pairs-5.json", std::ios::binary) << quad;
+    if (!init(fpv_coords_preset(FPV_COORDS_Y_UP_RIGHT_HANDED, 1))) return;
+    loadWorld(makeLevel(h, 300, 0));
+
+    const char *names[] = {"freestyler-hd-5", "test-hd-pairs-5"};
+    float behind[2], above[2];
+    for (int i = 0; i < 2; i++) {
+        Session s;
+        float p[3];
+        h.pos(0, 0, 0, p);
+        s.spawn(p, names[i]);
+        auto rssi = [&](float up, float back) {
+            float pilot[3];
+            h.pos(0, up, -back, pilot);
+            fpv_drone_set_pilot_position(s.drone, pilot);
+            s.run(1.0f);
+            double sum = 0;
+            for (int k = 0; k < 20; k++) {
+                s.run(0.05f);
+                sum += s.f.video_feed.rssi_dbm;
+            }
+            return (float)(sum / 20);
+        };
+        behind[i] = rssi(0, 60);
+        // 30 m away, 60 degrees up behind the drone: along the antenna
+        above[i] = rssi(26, 15);
+        std::printf("    %s: %.1f dBm with the pilot 60 m behind, %.1f dBm with the pilot 30 m away up along the antenna\n",
+                    names[i], behind[i], above[i]);
+        s.destroy();
+    }
+    CHECK(std::fabs(behind[1] - behind[0]) < 2.5f, "behind and level the links are alike: %.1f and %.1f dBm", behind[0],
+          behind[1]);
+    CHECK(above[1] > above[0] + 12, "along the antenna a pair and four goggle antennas hold the link: %.1f against %.1f dBm",
+          above[1], above[0]);
+}
+
 // Hearing the drone from the pilot (D31): walls between them muffle it; the
 // same walls of a material transparent to sound (foliage, nets) are heard
 // through as if they were not there. Four walls, two buildings in a row:
@@ -7332,6 +7396,7 @@ int main(int argc, char **argv) {
         {"cheats", testCheats},
         {"pilot_config", testPilotConfig},
         {"video_host_raycast", testVideoHostRaycast},
+        {"video_antennas", testVideoAntennas},
         {"hearing_materials", testHearingMaterials},
         {"hearing_far_echo", testHearingFarEcho},
         {"rc_link", testRcLink},

@@ -8,7 +8,7 @@ namespace fpv {
 namespace wire {
 
 std::string protocolId() {
-    std::string id = "libfpv-wire 9 " LIBFPV_VERSION_STRING;
+    std::string id = "libfpv-wire 10 " LIBFPV_VERSION_STRING;
     // The structs that go as they are must have the same layout on both ends.
     // On Windows a 32-bit game's libfpv talks to the 64-bit libfpv-server:
     // the Windows ABI lays these structs out the same in both (D42). The
@@ -54,11 +54,11 @@ void get(Reader &r, CameraSettings &c) {
 
 void put(Writer &w, const VtxSettings &v) {
     pack(w, v.name, v.digital, v.noiseFloor, v.noiseFactor, v.rangeM, v.powerMw, v.powerNoise, v.minVoltage, v.height,
-         v.fps, v.freezes, v.sensitivityDbm, v.osdCols, v.osdRows);
+         v.fps, v.freezes, v.sensitivityDbm, v.osdCols, v.osdRows, v.antennas, v.goggleAntennas);
 }
 void get(Reader &r, VtxSettings &v) {
     unpack(r, v.name, v.digital, v.noiseFloor, v.noiseFactor, v.rangeM, v.powerMw, v.powerNoise, v.minVoltage, v.height,
-           v.fps, v.freezes, v.sensitivityDbm, v.osdCols, v.osdRows);
+           v.fps, v.freezes, v.sensitivityDbm, v.osdCols, v.osdRows, v.antennas, v.goggleAntennas);
 }
 
 void put(Writer &w, const DronePreset &p) {

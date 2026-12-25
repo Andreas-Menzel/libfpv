@@ -74,6 +74,28 @@ static void testBudget() {
           "a bigger frame shades more (%.1f / %.1f / %.1f dB)", defaultVtxShadowDb(0.04f), defaultVtxShadowDb(0.11f),
           defaultVtxShadowDb(0.16f));
     CHECK(rxAntennaGainDb(0) > 7 && rxAntennaGainDb(1.5f) < 0, "goggles: the patch at the horizon, weak overhead");
+    // an HD system: a pair of antennas on the air unit, four in the goggles.
+    // No direction is in a deep null; toward the horizon and from behind
+    // the link is what one antenna and the patch give.
+    float pairAlong = txAntennaGainDb({0, 0.866f, -0.5f}, 0, 2), pairWorst = 10, singleWorst = 10;
+    for (int i = 0; i <= 36; i++)
+        for (int j = 0; j < 72; j++) {
+            float el = (float)(i - 18) * 0.0872665f, az = (float)j * 0.0872665f;
+            Vec3 d{std::cos(el) * std::sin(az), std::sin(el), std::cos(el) * std::cos(az)};
+            pairWorst = std::min(pairWorst, txAntennaGainDb(d, 0, 2));
+            singleWorst = std::min(singleWorst, txAntennaGainDb(d, 0, 1));
+        }
+    CHECK(pairAlong > along + 8, "a pair: %.1f dBi where the single antenna has its null (%.1f)", pairAlong, along);
+    CHECK(pairWorst > -1.5f && singleWorst < -12, "worst direction: %.1f dBi with a pair, %.1f dBi with one", pairWorst,
+          singleWorst);
+    CHECK(std::fabs(txAntennaGainDb({0, 0, -1}, 0, 2) - txAntennaGainDb({0, 0, -1})) < 1.5f,
+          "from behind a pair is like one: %.1f dBi", txAntennaGainDb({0, 0, -1}, 0, 2));
+    CHECK(std::fabs((txAntennaGainDb({0, -0.2f, 1}, 0, 2) - txAntennaGainDb({0, -0.2f, 1}, 8, 2)) - 8) < 0.5f,
+          "the frame shades a pair as it shades one");
+    CHECK(std::fabs(rxAntennaGainDb(0, 4) - rxAntennaGainDb(0)) < 0.5f, "four goggle antennas at the horizon: %.1f dBi",
+          rxAntennaGainDb(0, 4));
+    CHECK(rxAntennaGainDb(1.5f, 4) > 1 && rxAntennaGainDb(1.0f, 4) > rxAntennaGainDb(1.0f) + 5,
+          "and overhead: %.1f dBi (%.1f with a patch and an omni)", rxAntennaGainDb(1.5f, 4), rxAntennaGainDb(1.5f));
     // Rice's clicks: none above ~13 dB, the first ones at ~10 dB, snow at 0
     float c15 = fmClicksPerLine(15), c10 = fmClicksPerLine(10), c0 = fmClicksPerLine(0);
     CHECK(c15 * 480 < 0.05f, "15 dB CNR must be clean: %.4f clicks per frame", c15 * 480);

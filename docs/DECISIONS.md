@@ -2034,6 +2034,42 @@ so those two points fall at +10 and -2 dB.
   damage on or off;
 - the goggles' patch plus omni (weak right overhead).
 
+**Antenna pairs: HD systems (`antennas`, `goggleAntennas` in the VTX
+JSON).** One dipole on the quad and a patch plus an omni on the goggles is
+an analog setup. Together their patterns take about 30 dB off the link when
+the quad is high above the pilot: the pilot is then near the dipole's axis,
+and both goggle antennas look at the horizon. A pilot flying a DJI O4 Air
+Unit Pro on a scanned map in On Spot lost the picture 45 to 60 m away that
+way, with trees in between taking the rest. The real system does not have
+that null:
+
+- The O4 Air Unit Pro has two antennas and two chains (2T2R, DJI's specs;
+  the plain O4 Air Unit has one). Its manual asks for the two at 90 degrees
+  to each other, out of the frame and visible from the front and the rear.
+  `"antennas": 2` is that: two dipoles at a right angle, 45 degrees to
+  either side of where the single one stands. Each radiates half the power
+  and the goggles combine what they receive, so the gain is the mean of the
+  two doughnuts: 3 dB down at worst instead of 15. The frame shades both as
+  it shades one (`vtxAntennaShadowDb`); a build with the antennas clear of
+  the frame, as DJI asks, sets that lower in its quad JSON.
+- DJI's Goggles 3 are 2T4R, with six antennas on four receivers (two fold
+  out, the others are in the front and the headband, and two receivers
+  switch between a fold-out one and one in the headband). DJI publishes
+  neither their gain nor their patterns. `"goggleAntennas": 4` is therefore
+  a model, not a datasheet: four branches added up (maximum-ratio
+  combining), two antennas standing up and two slanted 45 degrees to either
+  side. At the horizon that gives 8.1 dBi, what the patch gave (8.0), so
+  the range in the open stays as calibrated; at 60 degrees up it gives
+  4.5 dBi where the patch and the omni gave -2.3, and overhead 2.5 against
+  -10.9.
+
+Both keys default to the analog setup (1 and 2), and no shipped preset sets
+them. Tests: the patterns in `fpv_video_tests`; `video_antennas` flies the
+HD freestyler and a copy with both keys: alike with the pilot behind and
+level (-60.8 and -59.9 dBm at 60 m), 19 dB apart with the pilot 30 m away
+up along the single antenna's axis (-75.9 and -56.5 dBm). The split
+build's protocol is 10 (the VTX settings carry the two counts).
+
 **The frame shadow.** The VTX antenna is mounted at the back of the frame,
 up and tilted back, which is what build guides recommend: carbon fibre and
 a LiPo block 5.8 GHz, so the antenna is put where most of the sky behind

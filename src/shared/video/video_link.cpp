@@ -111,12 +111,20 @@ float groundLossDb(float distM, float txHeightM, float rxHeightM, float waveleng
     return 0.7f * 20.0f * std::log10(distM / bp);
 }
 
-float txAntennaGainDb(Vec3 d, float frameShadowDb) {
+float txAntennaGainDb(Vec3 d, float frameShadowDb, int antennas) {
     d = normalize(d, {0, 0, -1});
-    // up and 30 degrees back
-    Vec3 axis{0, 0.866f, -0.5f};
-    float c = dot(d, axis);
-    float s2 = std::max(1 - c * c, 0.0f);
+    // up and 30 degrees back; a pair leans 45 degrees to either side of
+    // that, the two at a right angle to each other
+    const Vec3 single[] = {{0, 0.866f, -0.5f}};
+    const Vec3 pair[] = {{0.7071f, 0.6124f, -0.3536f}, {-0.7071f, 0.6124f, -0.3536f}};
+    const Vec3 *axes = antennas >= 2 ? pair : single;
+    const int count = antennas >= 2 ? 2 : 1;
+    // each antenna radiates its share of the power in a dipole's doughnut
+    float s2 = 0;
+    for (int i = 0; i < count; i++) {
+        float c = dot(d, axes[i]);
+        s2 += std::max(1 - c * c, 0.03f) / (float)count;
+    }
     // The antenna sits at the back: forward it looks through the frame and
     // the battery (carbon and a LiPo block 5.8 GHz), sideways partly past
     // the rear arms; behind it, and well above the top plate, it is clear.
@@ -126,8 +134,16 @@ float txAntennaGainDb(Vec3 d, float frameShadowDb) {
     return kVideoTxGainDbi + 10.0f * std::log10(std::max(s2, 0.03f)) - shadow;
 }
 
-float rxAntennaGainDb(float elevation) {
+float rxAntennaGainDb(float elevation, int antennas) {
     float e = std::fabs(elevation);
+    if (antennas >= 4) {
+        // four branches added up: two upright (a dipole's cos^2 of the
+        // elevation) and two slanted 45 degrees sideways, which lose half
+        // overhead instead of everything
+        float upright = std::max(std::cos(e) * std::cos(e), 0.05f);
+        float slanted = 1.0f - 0.5f * std::sin(e) * std::sin(e);
+        return kVideoRxOmniDbi + 10.0f * std::log10(2.0f * upright + 2.0f * slanted);
+    }
     // patch: ~65 degree beam, tilted to the horizon
     float patch = kVideoRxPatchDbi - 12.0f * (e / 1.13f) * (e / 1.13f);
     float c = std::cos(e);

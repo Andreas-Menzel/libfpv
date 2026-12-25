@@ -48,6 +48,11 @@ struct VtxSettings {
     float fps = 60.0f;
     bool freezes = false;        // most digital systems hold the frame; HDZero breaks up
     float sensitivityDbm = -95.0f;
+    // The antennas at both ends ("antennas", "goggleAntennas" in the VTX
+    // JSON): 1 on the quad and the goggles' patch and omni by default; an
+    // HD system's pair on the air unit (2) and four in its goggles (4)
+    // have no deep null (txAntennaGainDb, rxAntennaGainDb).
+    int antennas = 1, goggleAntennas = 2;
     // An HD system whose goggles draw the OSD themselves: Betaflight's
     // canvas, columns x rows ("osdCanvas": [53, 20] in the VTX JSON). 0 =
     // the flight controller's analog OSD chip, 30 x 16 (13 rows on NTSC).

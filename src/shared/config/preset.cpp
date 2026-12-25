@@ -235,6 +235,8 @@ DronePreset loadPresetFile(const std::string &quadJsonPath) {
             p.vtx.fps = num(v, "fps", 60.0f);
             p.vtx.freezes = v.value("freezes", type != "hdzero");
             p.vtx.sensitivityDbm = num(v, "sensitivityDbm", type == "hdzero" ? -92.0f : -98.0f);
+            p.vtx.antennas = num(v, "antennas", 1.0f) >= 2.0f ? 2 : 1;
+            p.vtx.goggleAntennas = num(v, "goggleAntennas", 2.0f) >= 4.0f ? 4 : 2;
             // an HD canvas: within what Betaflight's settings and libfpv's
             // frame hold, else none
             if (p.vtx.digital && v.contains("osdCanvas") && v["osdCanvas"].is_array() && v["osdCanvas"].size() == 2 &&
