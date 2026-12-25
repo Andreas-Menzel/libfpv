@@ -1,0 +1,70 @@
+diff --git a/src/network/packets.h b/src/network/packets.h
+index 7637e1e..809722e 100644
+--- a/src/network/packets.h
++++ b/src/network/packets.h
+@@ -41,6 +41,12 @@ struct StateInit{
+   float motorKV[4]    = {}; // KV
+   float motorR[4]     = {}; // resistance
+   float motorI0[4]    = {}; // idle current
++  // libfpv: the winding's inductance in henries, as the ESC drives it
++  // (between two leads, like motorR), and the number of magnet poles. The
++  // drive then works against sqrt(R^2 + (2 pi f L)^2) at the electrical
++  // frequency f = rpm / 60 * poles / 2. 0 = SimITL's resistance alone.
++  float motorL = 0.0f;
++  float motorPoles = 14.0f;
+   float motorRth   = 0.0f; // thermal resistance (deg C per Watt)
+   float motorCth   = 0.0f; // thermal heat capacity (joules per deg C)
+   float motorMaxT  = 0.0f; // max temp in C when motor windings short out
+diff --git a/src/sim/physics.cpp b/src/sim/physics.cpp
+index a3ddf01..d6c9d06 100644
+--- a/src/sim/physics.cpp
++++ b/src/sim/physics.cpp
+@@ -278,6 +278,25 @@ float Physics::motorTorque(float volts, float rpm, float kV, float R, float I0)
+     return torque;
+   }
+ 
++  // libfpv: what the ESC drives the motor's current through. SimITL takes
++  // the winding's resistance alone, so a motor reaches nearly its no-load
++  // speed whatever prop it turns: a 2207 on 6S then pulls twice the current
++  // and gives half as much thrust again as on a thrust stand. At speed the
++  // winding's inductance counts for more than its resistance: at 30,000 rpm
++  // a 14-pole motor is driven at 3.5 kHz, where 11 uH are 0.24 ohm against
++  // 0.05 ohm of copper. The current the drive gets through the winding in
++  // each commutation step falls accordingly, and with it the torque; the
++  // voltage it costs is lost (the current that builds up and decays in each
++  // step heats the winding without turning the prop), so it counts for the
++  // battery's draw and the motor's heat like the resistance. Near hover the
++  // resistance still decides, which keeps the motor's quick answer to the
++  // throttle. L = 0 leaves the resistance as it is.
++  float Physics::motorImpedance(float R, float L, float poles, float rpm) {
++    if (L <= 0.0f) return R;
++    const float reactance = 2.0f * float(M_PI) * (std::abs(rpm) / 60.0f) * (0.5f * poles) * L;
++    return std::sqrt(R * R + reactance * reactance);
++  }
++
+   // libfpv: a sensorless ESC cannot drive a stopped motor at once: it has
+   // to find the rotor's position first. A blackbox log of a 1S whoop
+   // (Bluejay) shows about a tenth of a second at 0 rpm whenever a motor
+@@ -675,7 +694,9 @@ float Physics::motorTorque(float volts, float rpm, float kV, float R, float I0)
+ 
+       auto rpm = motors[i].rpm;
+       const auto kV = mSimState->stateInit.motorKV[i];
+-      const auto R  = mSimState->stateInit.motorR[i];
++      // libfpv: with the winding's inductance at this speed
++      const auto R  = motorImpedance(mSimState->stateInit.motorR[i], mSimState->stateInit.motorL,
++                                     mSimState->stateInit.motorPoles, rpm);
+       const auto I0 = mSimState->stateInit.motorI0[i];
+       const auto Rth = mSimState->stateInit.motorRth;
+       const auto Cth = mSimState->stateInit.motorCth;
+diff --git a/src/sim/physics.h b/src/sim/physics.h
+index c03f11c..ed3eef7 100644
+--- a/src/sim/physics.h
++++ b/src/sim/physics.h
+@@ -61,6 +61,7 @@ namespace SimITL{
+ 
+       float motorCurrent(float volts, float kV);
+       float motorTorque(float volts, float rpm, float kV, float R, float I0);
++      float motorImpedance(float R, float L, float poles, float rpm);
+       float propThrust(float rpm, float vel);
+       float propTorque(float rpm, float vel);
+ 

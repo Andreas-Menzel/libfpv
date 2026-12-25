@@ -1698,6 +1698,76 @@ void testZeroThrottleDive() {
         s.destroy();
     }
 }
+// A motor's winding inductance (patch 0037, D66): the freestyler-5 and a
+// copy of it whose motor has 11 uH. Hovering, the two need about the same
+// throttle. At full throttle the drive of each follows
+// volts = rpm / kV + I * sqrt(R^2 + (2 pi f L)^2), f the electrical
+// frequency, so the copy turns slower and draws less.
+void testMotorInductance() {
+    namespace fs = std::filesystem;
+    Host h(fpv_coords_preset(FPV_COORDS_Y_UP_RIGHT_HANDED, 1));
+    const float kV = 1950.0f, ohms = 0.125f, henries = 1.1e-5f, poles = 14.0f;  // the Generic 2207's, and the copy's
+    auto read = [](const fs::path &file) {
+        std::ifstream in(file, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    };
+    auto swap = [](std::string &text, const std::string &from, const std::string &to) {
+        size_t at = text.find(from);
+        CHECK(at != std::string::npos, "the shipped preset has %s", from.c_str());
+        if (at != std::string::npos) text.replace(at, from.size(), to);
+    };
+    fs::path presets = fs::path(g_dataDir) / "presets";
+    std::string motor = read(presets / "motor" / "generic-2207-1950kV.json");
+    swap(motor, "\"name\": \"Generic 2207 1950kV\"", "\"name\": \"Test 2207 with inductance\"");
+    swap(motor, "\"fileName\": \"generic-2207-1950kV\"", "\"fileName\": \"test-2207-inductance\"");
+    swap(motor, "\"motorR\": 0.125,", "\"motorR\": 0.125, \"motorL\": 1.1e-05,");
+    std::string quad = read(presets / "quad" / "freestyler-5.json");
+    swap(quad, "\"fileName\": \"freestyler-5\"", "\"fileName\": \"test-inductance-5\"");
+    swap(quad, "\"motor\": \"Generic 2207 1950kV\"", "\"motor\": \"Test 2207 with inductance\"");
+    fpv_global_terminate();
+    std::ofstream(presets / "motor" / "test-2207-inductance.json", std::ios::binary) << motor;
+    std::ofstream(presets / "quad" / "test-inductance-5.json", std::ios::binary) << quad;
+    if (!init(fpv_coords_preset(FPV_COORDS_Y_UP_RIGHT_HANDED, 1))) return;
+    loadWorld(makeLevel(h, 300, 0));
+
+    struct Run {
+        const char *preset;
+        float inductance;
+        float hover = 0, rpm = 0, amps = 0, ohmsSeen = 0;
+    } runs[] = {{"freestyler-5", 0.0f}, {"test-inductance-5", henries}};
+    for (Run &r : runs) {
+        r.hover = (findHoverThrottle(h, r.preset) + 1) * 50;
+        Session s;
+        float p[3];
+        h.pos(0, 0, 0, p);
+        s.spawn(p, r.preset);
+        s.arm();
+        s.rc.ch[2] = 1.0f;
+        s.run(0.4f);  // the motors have settled, the climb is still slow
+        float volts = 0;
+        for (const fpv_motor_state &m : s.f.motors) {
+            r.rpm += 0.25f * m.rpm;
+            r.amps += 0.25f * m.current_amp;
+            volts += 0.25f * m.command * s.f.battery.voltage;
+        }
+        r.ohmsSeen = (volts - r.rpm / kV) / std::max(r.amps, 1.0f);
+        float reactance = 2 * 3.14159265f * (r.rpm / 60) * (poles / 2) * r.inductance;
+        float expected = std::sqrt(ohms * ohms + reactance * reactance);
+        std::printf("    %s: hover %.1f %%, full throttle %.0f rpm, %.1f A per motor at %.1f V: %.3f ohm (model %.3f)\n",
+                    r.preset, r.hover, r.rpm, r.amps, volts, r.ohmsSeen, expected);
+        CHECK(s.armed() && r.amps > 5, "%s: flies at full throttle (%.1f A)", r.preset, r.amps);
+        // the motors differ by a percent or two in kV (motorVariance), the
+        // voltage is the pack's a step later
+        CHECK(std::fabs(r.ohmsSeen - expected) < 0.12f * expected, "%s: the drive works against %.3f ohm, the model says %.3f",
+              r.preset, r.ohmsSeen, expected);
+        s.destroy();
+    }
+    CHECK(std::fabs(runs[1].hover - runs[0].hover) < 2.0f, "the hover throttle hardly moves: %.1f %% and %.1f %%", runs[0].hover,
+          runs[1].hover);
+    CHECK(runs[1].rpm < 0.93f * runs[0].rpm, "the inductance costs rpm at full throttle: %.0f against %.0f", runs[1].rpm,
+          runs[0].rpm);
+    CHECK(runs[1].amps < 0.9f * runs[0].amps, "and current: %.1f A against %.1f A", runs[1].amps, runs[0].amps);
+}
 
 // Stick directions in every host convention: pitch forward flies forward,
 // roll right flies right, yaw right turns clockwise seen from above.
@@ -7218,6 +7288,7 @@ int main(int argc, char **argv) {
         {"high_speed_throttle_cut", testHighSpeedThrottleCut},
         {"idle_attitude", testIdleAttitude},
         {"zero_throttle_dive", testZeroThrottleDive},
+        {"motor_inductance", testMotorInductance},
         {"battery_endurance", testBatteryEndurance},
         {"air65_blackbox", testAir65Blackbox},
         {"wall_crash", testWallCrash},

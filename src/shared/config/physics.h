@@ -16,6 +16,8 @@ struct PhysicsParams {
     float motorKV[4] = {};
     float motorR[4] = {};
     float motorI0[4] = {};
+    float motorL = 0.0f;       // winding inductance between two leads, henries; 0 = resistance alone
+    float motorPoles = 14.0f;  // magnet poles (the P of 12N14P)
     float motorRth = 0.0f;  // thermal resistance, °C per watt
     float motorCth = 0.0f;  // heat capacity, joules per °C
     float motorMaxT = 0.0f; // °C where the windings short out

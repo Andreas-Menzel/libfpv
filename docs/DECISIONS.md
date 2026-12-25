@@ -153,6 +153,11 @@ for v1.
   ("Rebooting", the MSP reply) still arrive. Test: `configurator_reboot`
   (reboot from the CLI and over MSP, then the new boot's CLI on a new
   connection, then `fpv_cli_exec` answers).
+* `0037-motor-winding-inductance.patch`: the motor's winding inductance
+  (`motorL`, `motorPoles` in a motor preset). With it the ESC drives the
+  current through `sqrt(R² + (2πfL)²)` at the electrical frequency, which
+  is what limits a motor at speed. 0, the default, is SimITL's motor
+  (D66).
 
 ### D37. Client, server and shared code
 
@@ -1410,6 +1415,81 @@ Freestyler's motors still work at up to 37 % and 6 A and the Nomade's at
 (measured 14–20 %), the attitude holds, the speed settles (Freestyler
 94 km/h). Reversing: restore D25's formula; the dive test then
 fails.
+
+### D66. The winding's inductance: `motorL` (patch `0037`)
+
+On Spot's pilot flies a 5" with iFlight XING2 2207 1855kV motors, 5.1x3.6x3
+props and 6S (737 g). Its motor preset was fitted to its Blackbox logs at
+hover (5.9 V at the motor for 10,900 rpm and 6 A: 1960 kV, 60 mΩ), and a
+punch-out threw it up far harder than the real quad: 10.8 g, 37,700 rpm and
+46 A per motor. iFlight's thrust stand has that motor at 1,436 g and 33.5 A
+at 24 V and full throttle with a 5.1" prop, which by the prop's thrust law
+is 31,000 rpm; the preset computes 39,800 rpm, 2,380 g and 61 A.
+
+SimITL's motor is `I = (V − rpm/kV) / R`. With the winding's resistance for
+`R` a motor loses a volt or two under load, so at full throttle it turns at
+nearly its no-load speed whatever prop it has. No single `R` fits both ends:
+
+| | hover (logs) | full throttle (stand) | answers the throttle in |
+|---|---|---|---|
+| measured | 5.9 V, 10,900 rpm, 6 A | 31,000 rpm, 33.5 A | 30 ms (logs: rpm behind the motor command) |
+| 1960 kV, 60 mΩ | fits | 39,800 rpm, 61 A | 20 ms |
+| 2640 kV, 316 mΩ | fits | 31,000 rpm, 38.8 A | 120 ms |
+
+The second row is the best a constant resistance does for the logs' whole
+rpm-over-voltage curve (7,600 to 16,600 rpm) and the stand together, and it
+does not fly: the motor answers so slowly that Betaflight's default tune
+oscillates in hover (0.5 rad/s) and a roll step rings.
+
+What grows with the speed is the winding's reactance. A 14-pole motor at
+31,000 rpm is driven at 3.6 kHz, where 11 µH are 0.26 Ω against 0.05 Ω of
+copper: in each commutation step the current has to be built up through the
+inductance again, and less of it gets through the faster the steps come.
+
+Decision: a motor preset can give `motorL` (henries between two leads, as
+`motorR` is ohms between two leads) and `motorPoles` (magnet poles, 14 by
+default, the P of 12N14P). The drive then works against
+
+`Z = sqrt(R² + (2π·f·L)²)`, `f = rpm / 60 · poles / 2`
+
+in place of `R`, everywhere SimITL's motor uses `R`:
+
+* the torque, also the braking torque when the ESC slows the prop;
+* the pack's draw: the voltage lost over `Z` is drawn from the battery (the
+  stand's 805 W at full throttle against about 450 W at the shaft say the
+  loss is real: the current that builds up and decays in each step heats
+  the winding without turning the prop);
+* the motor's heat, 35 % of `I²·Z` as before of `I²·R`.
+
+`motorL` is one effective value, fitted like `motorR`: the ESC's timing
+advance, the commutation and the iron losses are in it, so it need not be
+what an LCR meter reads. For the XING2 the fit to the logs and the stand
+gives 2036 kV, 60 mΩ, 11.4 µH (`Z` 0.11 Ω at hover, 0.27 Ω at 31,000 rpm)
+and 0.0099 Nm per N for the prop: the logs' curve within 1.5 % around hover
+(4.5 % at its low end), 6 A per motor in hover, 30,500 rpm, 1,392 g and
+34.5 A on the stand, and the motor 34 ms behind the throttle. Flown in On
+Spot: hover as before, the punch-out peaks at 6.6 g with 29,600 rpm and
+30 A per motor at 22.3 V, and Betaflight's default tune flies it clean.
+
+To fit a motor: `motorR` from the datasheet's resistance plus ESC and leads;
+then kV, `motorL` and the prop's `propTorqueFactor` together from a
+Blackbox log with rpm telemetry (the motor command times the pack voltage
+against the rpm, and the current in hover) and one full-throttle line of a
+thrust stand (thrust, which the prop's thrust law turns into rpm, and
+current).
+
+`motorL` 0, the default, takes no square root and is SimITL's motor to the
+last bit, so the shipped presets fly as they did; none sets it. They were
+tuned against flight figures with the plain motor (D25), often with a
+`motorR` above the motor's own to make up for it (the Generic 2207: 125 mΩ),
+and giving one an inductance means fitting its kV, resistance and prop
+torque again.
+
+Test `motor_inductance`: the Freestyler and a copy whose motor has 11 µH.
+Their hover throttles are 22.1 and 22.4 %; at full throttle the copy turns
+30,400 rpm on 23 A per motor against 35,800 rpm on 27.6 A, and for both
+`(V − rpm/kV) / I` is the model's `Z` (0.280 against 0.275 Ω, 0.130 against
+0.125 Ω). Reversing: take the keys out of the preset.
 
 ## Presentation
 

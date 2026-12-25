@@ -173,6 +173,8 @@ DronePreset loadPresetFile(const std::string &quadJsonPath) {
         s.motorR[i] = num(m, "motorR", 0.135f);
         s.motorI0[i] = num(m, "motorI0", 0.8f);
     }
+    s.motorL = std::max(0.0f, num(m, "motorL", 0.0f));
+    s.motorPoles = std::clamp(num(m, "motorPoles", 14.0f), 2.0f, 48.0f);
     s.motorRth = num(m, "motorRth", 12.0f);
     s.motorCth = num(m, "motorCth", 9.5f);
     s.motorMaxT = num(m, "motorMaxT", 128.0f);
