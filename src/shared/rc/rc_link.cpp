@@ -63,6 +63,12 @@ float rcObstructionDb(RcBand band, bool centre, int offsets, float depth) {
     return f * std::min(4.0f + 0.17f * depth, 25.0f);
 }
 
+float rcLeafLossDb(RcBand band, float metres) {
+    metres = std::max(metres, 0.0f);
+    if (band == RcBand::Ghz24) return std::min(0.35f * metres, 25.0f);
+    return std::min(0.17f * metres, 20.0f);
+}
+
 float rcRxAntennaGainDb(RcBand band, Vec3 d) {
     d = normalize(d, {0, 0, -1});
     // a dipole at the back of the frame, pointing back and down

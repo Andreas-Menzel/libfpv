@@ -898,7 +898,8 @@ void Flight::updateVideo(float dt) {
             Vec3 ab = b - a;
             float len = length(ab);
             if (len < 0.3f) return false;
-            bool hit = m_world->raycast(a, ab / len, len - 0.15f, m_simTime, t, n, mat, obj, true);
+            // leaves are no wall: they cost by the metre, below
+            bool hit = m_world->raycast(a, ab / len, len - 0.15f, m_simTime, t, n, mat, obj, true, kMatFoliage);
             if (hit && tHit) *tHit = t;
             return hit;
         };
@@ -915,13 +916,31 @@ void Flight::updateVideo(float dt) {
             Vec3 mid = (rx + m_pos) * 0.5f + off;
             if (blocked(rx, mid, nullptr) || blocked(mid, m_pos, nullptr)) v.offsets++;
         } else if (slot == 6) {
+            // leaves along the direct ray: where it crosses a foliage
+            // surface, walls and anything else passed on the way
+            float at[kLeafCrossingsMax];
+            int crossings = 0;
+            float from = 0;
+            for (int pass = 0; pass < 2 * kLeafCrossingsMax && crossings < kLeafCrossingsMax; pass++) {
+                float left = dist - 0.15f - from;
+                if (left <= 0.3f || !m_world->raycast(rx + u * from, u, left, m_simTime, t, n, mat, obj, true)) break;
+                if (m_world->material(mat).flags & kMatFoliage) at[crossings++] = from + t;
+                from += t + 0.05f;
+            }
+            v.leaves = leafMetres(at, crossings);
+        } else if (slot == 7) {
             float depth = v.centre ? std::max(0.0f, dist - v.tNear - v.tFar) : 0.0f;
             float targetLoss, targetK;
             videoObstruction(v.centre, v.offsets, depth, targetLoss, targetK);
-            m_videoTarget[0] = targetLoss;
-            m_videoTarget[1] = targetK;
+            // leaves on top, and they scatter: a weaker direct path
+            float leafDb = videoLeafLossDb(v.leaves);
+            float clear = 1.0f - 0.5f * leafDb / kVideoLeafMaxDb;
+            m_videoTarget[0] = std::min(targetLoss + leafDb, 45.0f);
+            m_videoTarget[1] = std::min(targetK, 0.3f + 9.7f * clear * clear);
             // the RC link sees the same obstacles at its own band (D36)
-            m_rcLossTarget = rcObstructionDb(rcLinkMode(m_rcLink.config().mode).band, v.centre, v.offsets, depth);
+            const RcBand rcBand = rcLinkMode(m_rcLink.config().mode).band;
+            m_rcLossTarget = std::min(rcObstructionDb(rcBand, v.centre, v.offsets, depth) + rcLeafLossDb(rcBand, v.leaves),
+                                      rcBand == RcBand::Ghz24 ? 35.0f : 25.0f);
         }
         // the game's world, probed through its raycast on the host thread:
         // whichever blocks more

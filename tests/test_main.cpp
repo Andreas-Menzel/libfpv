@@ -6397,6 +6397,80 @@ void testVideoAntennas() {
           above[1], above[0]);
 }
 
+// Leaves between the pilot and the drone (FPV_MATERIAL_FOLIAGE, D34): two
+// faces 6 m apart, a tree's crown or a house. As a wall they cost the video
+// link a building's loss, as foliage 0.6 dB for each metre between them,
+// and the RC link likewise at its band.
+void testLinkFoliage() {
+    Host h(fpv_coords_preset(FPV_COORDS_Y_UP_RIGHT_HANDED, 1));
+    World w = makeLevel(h, 300, 0);
+    float a[3], b[3], c[3], d[3];
+    for (int k = 0; k < 2; k++) {
+        h.pos(-40, -1, 30 + 6 * k, a);
+        h.pos(40, -1, 30 + 6 * k, b);
+        h.pos(40, 40, 30 + 6 * k, c);
+        h.pos(-40, 40, 30 + 6 * k, d);
+        w.quad(a, b, c, d);
+    }
+    std::vector<uint8_t> mats(w.idx.size() / 3, 0);
+    for (size_t k = 2; k < mats.size(); k++) mats[k] = 11;  // the crown
+    fpv_material crown{};
+    crown.restitution = 0.1f;
+    crown.friction = 0.6f;
+    CHECK(fpv_material_set(11, &crown) == FPV_OK, "material");
+    fpv_mesh m = w.mesh();
+    m.materials = mats.data();
+    CHECK(fpv_static_surfaces_load(&m, 1) == FPV_OK, "load");
+    fpv_rc_link_config rcBefore, rc;
+    fpv_rc_link_config_defaults(&rcBefore);
+    fpv_rc_link_get_config(&rcBefore);
+    fpv_rc_link_config_defaults(&rc);
+    rc.enabled = 1;
+    rc.dynamic_power = 0;
+    fpv_rc_link_set_config(&rc);
+    Session s;
+    float p[3];
+    h.pos(0, 0, 60, p);
+    s.spawn(p);
+    float pilot[3];
+    h.pos(0, 0, 0, pilot);
+    fpv_drone_set_pilot_position(s.drone, pilot);
+    fpv_rc_link_state st{};
+    st.struct_size = sizeof st;
+    auto levels = [&](uint32_t flags, float &video, float &radio) {
+        crown.flags = flags;
+        fpv_material_set(11, &crown);
+        s.run(1.5f);
+        // 20 s: the resting drone's RC fades change about once a second
+        // (no Doppler) and are 4 dB deep this low over the ground
+        double v = 0, r = 0;
+        for (int i = 0; i < 400; i++) {
+            s.run(0.05f);
+            fpv_rc_link_get_state(&st);
+            v += s.f.video_feed.rssi_dbm;
+            r += st.rssi_dbm;
+        }
+        video = (float)(v / 400);
+        radio = (float)(r / 400);
+    };
+    float openV, openR, wallV, wallR, leafV, leafR;
+    levels(FPV_MATERIAL_NO_COLLISION | FPV_MATERIAL_TRANSPARENT_TO_VIDEO, openV, openR);
+    levels(0, wallV, wallR);
+    levels(FPV_MATERIAL_FOLIAGE, leafV, leafR);
+    std::printf("    60 m away, video / RC: open %.1f / %.1f dBm, behind 6 m of leaves %.1f / %.1f dBm, behind a 6 m "
+                "building %.1f / %.1f dBm\n", openV, openR, leafV, leafR, wallV, wallR);
+    CHECK(openV - wallV > 12, "a building costs the video link %.1f dB", openV - wallV);
+    CHECK(openV - leafV > 2 && openV - leafV < 6, "6 m of leaves cost it %.1f dB (3.6)", openV - leafV);
+    // the RC level still carries a dB or so of its fades after 20 s
+    CHECK(openR - wallR > 7, "a building costs the RC link %.1f dB", openR - wallR);
+    CHECK(openR - leafR > -1.5f && openR - leafR < 5.5f && leafR > wallR + 5, "6 m of leaves cost it %.1f dB (2.1)",
+          openR - leafR);
+    crown.flags = 0;
+    fpv_material_set(11, &crown);
+    fpv_rc_link_set_config(&rcBefore);
+    s.destroy();
+}
+
 // Hearing the drone from the pilot (D31): walls between them muffle it; the
 // same walls of a material transparent to sound (foliage, nets) are heard
 // through as if they were not there. Four walls, two buildings in a row:
@@ -7397,6 +7471,7 @@ int main(int argc, char **argv) {
         {"pilot_config", testPilotConfig},
         {"video_host_raycast", testVideoHostRaycast},
         {"video_antennas", testVideoAntennas},
+        {"link_foliage", testLinkFoliage},
         {"hearing_materials", testHearingMaterials},
         {"hearing_far_echo", testHearingFarEcho},
         {"rc_link", testRcLink},

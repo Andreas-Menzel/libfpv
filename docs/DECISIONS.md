@@ -2098,6 +2098,33 @@ switching off. Blockage also lowers the Rician K factor: behind a wall only
 scattered paths remain (Rayleigh, deep fades). The thread reports the mean
 received power, K and the Doppler `|v| / λ`.
 
+**Leaves (`FPV_MATERIAL_FOLIAGE`).** A tree is not a wall. In a photo scan
+every tree is a closed lump of the same mesh as the rock and the walls, and
+the rays above charged each one 12 dB plus its depth: on a scanned church
+ruin among trees (On Spot, Nové Domky) the obstruction cost the video link
+15 to 30 dB at 57 of 77 positions of a real flight that never went farther
+than 89 m from the pilot, and up to the 45 dB cap behind the ruin. Leaves
+attenuate by the metre: ITU-R P.833 has about 0.35 dB/m at 2 GHz in leaf,
+more at 5.8 GHz, and a ceiling of some 30 dB for a deep wood.
+
+A material with the flag is passed by the wall rays (the direct ray and the
+four through the Fresnel zone). One more ray along the direct path collects
+every crossing of a foliage surface, in at one and out at the next, walls
+in between passed: the metres inside the crowns. Two crossings more than
+12 m apart are taken as two separate sheets of leaves, a metre each, like a
+single one left over (a scan's lumps are not always closed). The video
+link loses 0.6 dB per metre of that, up to 30 dB, on top of the walls and
+under the same 45 dB cap, and its K factor falls as leaves scatter the
+direct path; the RC link loses 0.35 dB/m at 2.4 GHz and 0.17 dB/m at
+900 MHz, up to 25 and 20 dB. These are the per-metre figures the wall
+model already used for an obstacle's depth. The drone still collides with
+the leaves. The flag counts on static surfaces and objects; hits of a
+game's raycast callback stay walls. Tests: `leafMetres` and the losses in
+`fpv_video_tests` and `fpv_rc_link_tests`; `link_foliage` puts two faces
+6 m apart between the pilot and the drone: 3.6 dB as leaves against
+15.6 dB as a building on the video link, 1.5 against 12.6 dB on the RC
+link.
+
 Those rays only see libfpv's own collision world (static surfaces and
 objects). A game whose world is reachable only through the raycast
 callback (GTA San Andreas: its own collision, streamed) would leave every

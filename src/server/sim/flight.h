@@ -239,6 +239,7 @@ private:
         bool centre = false;    // the direct ray is blocked
         float tNear = 0, tFar = 0;  // the obstacle's start from each end
         int offsets = 0;        // blocked paths through the first Fresnel zone
+        float leaves = 0;       // metres of foliage along the direct ray
         float lossDb = 0;       // smoothed
         float kFactor = 10;     // smoothed
     } m_videoProbe;

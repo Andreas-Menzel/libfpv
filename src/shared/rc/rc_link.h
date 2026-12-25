@@ -62,6 +62,9 @@ constexpr float kRcTelemetryHz = 4.0f;
 // the direct ray (m). Walls and foliage cost less at 2.4 GHz than at
 // 5.8 GHz, and less again at 900 MHz.
 float rcObstructionDb(RcBand band, bool centre, int offsets, float depth);
+// Leaves in the way (FPV_MATERIAL_FOLIAGE): by the metre inside them, P.833's 0.35 dB/m at 2.4 GHz and
+// 0.17 dB/m at 900 MHz, up to 25 and 20 dB.
+float rcLeafLossDb(RcBand band, float metres);
 // The receiver's antenna and the frame around it: a dipole at the back of
 // the frame, pointing back and down; the frame, battery and stack shadow it
 // forward. Drone-local direction to the pilot (X right, Y up, Z forward).

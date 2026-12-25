@@ -2455,11 +2455,19 @@ move (see "Moving surfaces").
   | Rubber, rough stone, rock | 0.7 |
 - **Mark foliage and nets transparent to sound.** Heard from the pilot,
   every surface between the pilot and the drone muffles it like a wall
-  (12 dB). Give tree crowns, bushes, nets and fabric
+  (6 dB). Give tree crowns, bushes, nets and fabric
   `FPV_MATERIAL_TRANSPARENT_TO_SOUND` (usually together with
   `FPV_MATERIAL_TRANSPARENT_TO_VIDEO`), so the drone is heard through them.
   Not glass: it blocks sound. Your raycast callback's hits on such a
   material are looked through as well.
+- **Mark tree crowns as foliage where the links should feel them.**
+  `FPV_MATERIAL_TRANSPARENT_TO_VIDEO` lets the video and RC links pass for
+  nothing. With `FPV_MATERIAL_FOLIAGE` instead they pass and lose by the
+  metre inside the leaves (0.6 dB/m on the video link), so a drone behind a
+  tree keeps its picture and one behind a wood loses it. For static
+  surfaces and objects; a raycast callback's hits stay walls. The crowns
+  should be closed shapes: the metres are counted from where the ray
+  enters to where it leaves.
 
 ### Moving surfaces: cars, lifts, platforms
 

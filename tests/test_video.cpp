@@ -96,6 +96,20 @@ static void testBudget() {
           rxAntennaGainDb(0, 4));
     CHECK(rxAntennaGainDb(1.5f, 4) > 1 && rxAntennaGainDb(1.0f, 4) > rxAntennaGainDb(1.0f) + 5,
           "and overhead: %.1f dBi (%.1f with a patch and an omni)", rxAntennaGainDb(1.5f, 4), rxAntennaGainDb(1.5f));
+    // leaves (FPV_MATERIAL_FOLIAGE): metres inside the crowns from the
+    // crossings of their surfaces, in at one and out at the next
+    const float crown[] = {10, 16}, twoCrowns[] = {10, 16, 30, 33}, sheets[] = {10, 40}, single[] = {10};
+    CHECK(std::fabs(leafMetres(crown, 2) - 6) < 1e-4f && std::fabs(leafMetres(twoCrowns, 4) - 9) < 1e-4f,
+          "leaves: a 6 m crown, then one of 3 m: %.1f / %.1f m", leafMetres(crown, 2), leafMetres(twoCrowns, 4));
+    CHECK(std::fabs(leafMetres(sheets, 2) - 2) < 1e-4f && std::fabs(leafMetres(single, 1) - 1) < 1e-4f &&
+              leafMetres(single, 0) == 0,
+          "two sheets 30 m apart are a metre each, a single one too");
+    float wallLoss, wallK;
+    videoObstruction(true, 4, 6, wallLoss, wallK);
+    CHECK(std::fabs(videoLeafLossDb(6) - 3.6f) < 0.01f && videoLeafLossDb(6) < wallLoss - 10,
+          "6 m of leaves cost %.1f dB, a 6 m building %.1f", videoLeafLossDb(6), wallLoss);
+    CHECK(videoLeafLossDb(500) == kVideoLeafMaxDb && videoLeafLossDb(-1) == 0, "a deep wood: %.0f dB at most",
+          kVideoLeafMaxDb);
     // Rice's clicks: none above ~13 dB, the first ones at ~10 dB, snow at 0
     float c15 = fmClicksPerLine(15), c10 = fmClicksPerLine(10), c0 = fmClicksPerLine(0);
     CHECK(c15 * 480 < 0.05f, "15 dB CNR must be clean: %.4f clicks per frame", c15 * 480);
