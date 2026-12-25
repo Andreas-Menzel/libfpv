@@ -730,14 +730,19 @@ extern "C" FPV_API fpv_result fpv_drone_tick(fpv_drone *d, float frameDt, fpv_fr
 
     // Not before the server steps a newly placed drone: this snapshot is
     // still the old drone's or the old spot's. The planes cast at the new
-    // spot (api.cpp) stay, and no ray starts where the drone was.
-    if (cur.simTime != L.placedSnapTime) {
+    // spot (api.cpp) stay, and no ray starts where the drone was: not the
+    // wind's and the hearing's probes either, which are due on some ticks
+    // only (their own timers), so they cast from there now and then.
+    const bool placed = cur.simTime == L.placedSnapTime;
+    if (!placed) {
         refreshRaycastProxies(cur);
         refreshVideoProbe(cur);
     }
     L.server->setGravity(L.effGravity());
-    refreshWind(cur, frameDt);
-    refreshHearing(cur, pos, hearsFromPilot(), frameDt);
+    if (!placed) {
+        refreshWind(cur, frameDt);
+        refreshHearing(cur, pos, hearsFromPilot(), frameDt);
+    }
 
     fpv_frame f;
     memset(&f, 0, sizeof(f));
