@@ -12,7 +12,7 @@ namespace fpv {
 namespace wire {
 
 std::string protocolId() {
-    std::string id = "libfpv-wire 9.2 " LIBFPV_VERSION_STRING;
+    std::string id = "libfpv-wire 9.3 " LIBFPV_VERSION_STRING;
 #if defined(LIBFPV_DEV_RUNTIME)
     // A development build keeps the version of the release it follows, and
     // its messages may differ from that release's: only the server of the
@@ -87,11 +87,11 @@ void get(Reader &r, CameraSettings &c) {
 
 void put(Writer &w, const VtxSettings &v) {
     pack(w, v.name, v.digital, v.noiseFloor, v.noiseFactor, v.rangeM, v.powerMw, v.powerNoise, v.minVoltage, v.height,
-         v.fps, v.freezes, v.sensitivityDbm, v.osdCols, v.osdRows);
+         v.fps, v.freezes, v.sensitivityDbm, v.osdCols, v.osdRows, v.antennas, v.goggleAntennas);
 }
 void get(Reader &r, VtxSettings &v) {
     unpack(r, v.name, v.digital, v.noiseFloor, v.noiseFactor, v.rangeM, v.powerMw, v.powerNoise, v.minVoltage, v.height,
-           v.fps, v.freezes, v.sensitivityDbm, v.osdCols, v.osdRows);
+           v.fps, v.freezes, v.sensitivityDbm, v.osdCols, v.osdRows, v.antennas, v.goggleAntennas);
 }
 
 void put(Writer &w, const DronePreset &p) {

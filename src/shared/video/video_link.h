@@ -78,14 +78,25 @@ float groundLossDb(float distM, float txHeightM, float rxHeightM, float waveleng
 // `frameShadowDb` less (all of it straight ahead, none behind or high up).
 // So the link is best with the pilot behind the drone (flying out) and
 // worst with the nose pointed at him (flying back).
-float txAntennaGainDb(Vec3 dirToPilotLocal, float frameShadowDb = 0);
+// `antennas` 2: an HD air unit's pair (2T2R), two dipoles at the back at a
+// right angle to each other, 45 degrees to either side of where the single
+// one stands. The transmitter's power is split between them and goggles
+// that combine their branches get both, so in the null of one the other
+// still gives half: 3 dB down at worst instead of 15. The frame shades
+// both alike.
+float txAntennaGainDb(Vec3 dirToPilotLocal, float frameShadowDb = 0, int antennas = 1);
 // The frame's shadow of a quad with arms (motor to centre) this long, m:
 // ~4 dB on a whoop, ~8 dB on a 5", ~10 dB on a 7" (bigger plates, bigger pack).
 inline float defaultVtxShadowDb(float armLengthM) { return std::clamp(2.0f + 50.0f * armLengthM, 2.0f, 10.0f); }
 // The goggles' diversity: a patch facing the drone's bearing and an omni
 // standing up; elevation of the drone seen from the pilot, radians. Right
 // overhead both are weak.
-float rxAntennaGainDb(float elevationRad);
+// `antennas` 4: HD goggles with four receivers (2T4R) that add their
+// branches up (maximum-ratio combining), two antennas standing up and two
+// slanted 45 degrees to either side. Toward the horizon they give what the
+// patch gives; overhead the slanted pair still sees the drone, where the
+// patch and the upright omni both look away.
+float rxAntennaGainDb(float elevationRad, int antennas = 2);
 // FM clicks (sparklies) per active line below the threshold, after Rice:
 // rate = B / (2 sqrt 3) * erfc(sqrt(CNR)), B the IF bandwidth.
 float fmClicksPerLine(float cnrDb);
