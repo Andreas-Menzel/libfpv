@@ -92,6 +92,10 @@ static void testBudget() {
 static void testObstruction() {
     std::printf("obstruction and the frame\n");
     CHECK(rcObstructionDb(RcBand::Ghz24, false, 0, 0) == 0, "clear: no loss");
+    CHECK(std::fabs(rcLeafLossDb(RcBand::Ghz24, 10) - 3.5f) < 0.01f && rcLeafLossDb(RcBand::Mhz900, 10) < 2 &&
+              rcLeafLossDb(RcBand::Ghz24, 1000) == 25 && rcLeafLossDb(RcBand::Ghz24, 10) < rcObstructionDb(RcBand::Ghz24, true, 4, 10),
+          "10 m of leaves: %.1f dB at 2.4 GHz, %.1f dB at 900 MHz, less than a wall", rcLeafLossDb(RcBand::Ghz24, 10),
+          rcLeafLossDb(RcBand::Mhz900, 10));
     float wall24 = rcObstructionDb(RcBand::Ghz24, true, 4, 0.3f);
     float wall900 = rcObstructionDb(RcBand::Mhz900, true, 4, 0.3f);
     float deep24 = rcObstructionDb(RcBand::Ghz24, true, 4, 40);

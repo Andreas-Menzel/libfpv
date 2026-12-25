@@ -47,6 +47,33 @@ inline void videoObstruction(bool centre, int offsets, float depth, float &lossD
     kFactor = 0.3f + 9.7f * (1 - f) * (1 - f);  // blocked: only scattered paths remain
 }
 
+// Leaves between the pilot and the drone (FPV_MATERIAL_FOLIAGE, D34). The
+// link passes a crown and loses by the metre inside it (ITU-R P.833's
+// in-leaf attenuation, the per-metre figure of the obstruction above), up
+// to what a deep wood costs.
+constexpr float kVideoLeafDbPerM = 0.6f, kVideoLeafMaxDb = 30.0f;
+inline float videoLeafLossDb(float metres) {
+    return std::min(kVideoLeafDbPerM * std::max(metres, 0.0f), kVideoLeafMaxDb);
+}
+// The metres of leaves along a ray, from the distances at which it crosses
+// a foliage surface, in order: in at one crossing, out at the next. A crown
+// is at most kLeafSpanMax deep; two crossings farther apart are two sheets
+// of leaves with air between them, a metre each, as a last single one is.
+constexpr float kLeafSpanMax = 12.0f;
+constexpr int kLeafCrossingsMax = 32;
+inline float leafMetres(const float *crossings, int count) {
+    float metres = 0;
+    for (int i = 0; i < count; i++) {
+        if (i + 1 < count && crossings[i + 1] - crossings[i] <= kLeafSpanMax) {
+            metres += crossings[i + 1] - crossings[i];
+            i++;
+        } else {
+            metres += 1.0f;
+        }
+    }
+    return metres;
+}
+
 // What the preset says about the camera and the transmitter.
 struct VideoSpec {
     bool digital = false;

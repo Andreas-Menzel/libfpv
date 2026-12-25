@@ -310,7 +310,16 @@ enum fpv_material_flags {
     /* Does not block or echo the drone's sound heard from the pilot
      * (foliage, nets, fabric). Glass does block sound: leave it unset.
      * A high bit, clear of the flags above that count up. */
-    FPV_MATERIAL_TRANSPARENT_TO_SOUND = 1u << 16
+    FPV_MATERIAL_TRANSPARENT_TO_SOUND = 1u << 16,
+    /* Leaves: a tree's crown, a hedge, a tree in a photo scan. The video
+     * and RC links pass it and lose by the metre inside it instead of by
+     * the wall (0.6 dB/m at 5.8 GHz), so a drone behind a tree keeps its
+     * picture; the drone still hits it. Counts on static surfaces and
+     * objects, not on hits of the raycast callback. Usually set with
+     * FPV_MATERIAL_TRANSPARENT_TO_SOUND; not with
+     * FPV_MATERIAL_TRANSPARENT_TO_VIDEO, which lets the links pass for
+     * nothing. */
+    FPV_MATERIAL_FOLIAGE = 1u << 17
 };
 
 typedef struct fpv_material {

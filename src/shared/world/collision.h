@@ -21,6 +21,7 @@ enum : uint32_t {
     kMatTransparentToVideo = 1u << 2,
     kMatCarries = 1u << 3,  // a game's platform: grips what rests on it (D57)
     kMatTransparentToSound = 1u << 16,
+    kMatFoliage = 1u << 17,  // leaves: the links pass and lose by the metre (D34)
 };
 
 struct Material {
