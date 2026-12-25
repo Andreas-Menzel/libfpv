@@ -6515,7 +6515,7 @@ void testHearingMaterials() {
         std::vector<float> buf(4800 * 2);
         double e = 0;
         size_t n = 0;
-        for (int i = 0; i < 30; i++) {
+        for (int i = 0; i < 60; i++) {
             s.run(0.1f);
             fpv_audio_read(buf.data(), 4800);
             if (i < 15) continue;
@@ -6534,10 +6534,13 @@ void testHearingMaterials() {
         return level();
     };
     s.run(2.0f);
+    // each twice, in turn: the wander averages out
     double open1 = as(FPV_MATERIAL_NO_COLLISION);  // not there for the sound either
     double through = as(FPV_MATERIAL_TRANSPARENT_TO_SOUND);
-    double open2 = as(FPV_MATERIAL_NO_COLLISION);
     double blocked = as(0);
+    double open2 = as(FPV_MATERIAL_NO_COLLISION);
+    through = 0.5 * (through + as(FPV_MATERIAL_TRANSPARENT_TO_SOUND));
+    blocked = 0.5 * (blocked + as(0));
     double open = 0.5 * (open1 + open2);
     std::printf("    heard from 30 m: behind four walls %.1f dB, behind foliage %.1f dB, in the open %.1f / %.1f dB\n",
                 blocked, through, open1, open2);
