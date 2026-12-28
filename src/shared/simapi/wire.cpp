@@ -12,7 +12,7 @@ namespace fpv {
 namespace wire {
 
 std::string protocolId() {
-    std::string id = "libfpv-wire 9.3 " LIBFPV_VERSION_STRING;
+    std::string id = "libfpv-wire 9.4 " LIBFPV_VERSION_STRING;
 #if defined(LIBFPV_DEV_RUNTIME)
     // A development build keeps the version of the release it follows, and
     // its messages may differ from that release's: only the server of the
@@ -60,7 +60,8 @@ void put(Writer &w, const PhysicsParams &p) {
          p.propBladeCount, p.propMaxRpm, p.propAFactor, p.propTorqueFactor, p.propInertia, p.propThrustFactor,
          p.propHarmonic1Amp, p.propHarmonic2Amp,
          p.propPitch, p.propDiameter, p.rotorDragFactor, p.ductThrustGain, p.electronicsPower, p.rotorTurbulence,
-         p.frameDragArea, p.frameDragConstant, p.quadMass, p.quadInvInertia, p.quadMotorPos, p.quadMotorDir,
+         p.washFactor, p.frameDragArea, p.frameDragConstant, p.quadMass, p.quadInvInertia, p.quadMotorPos,
+         p.quadMotorDir,
          p.maxVoltageSag, p.batInternalResistance, p.batVoltageCurve, p.quadBatCellCount, p.quadBatCapacityCharged,
          p.quadBatCapacity, p.minPropWashSpeed, p.maxPropWashSpeed, p.propWashAngleOfAttack, p.propWashFactor,
          p.ambientTemp);
@@ -70,7 +71,8 @@ void get(Reader &r, PhysicsParams &p) {
            p.propBladeCount, p.propMaxRpm, p.propAFactor, p.propTorqueFactor, p.propInertia, p.propThrustFactor,
            p.propHarmonic1Amp, p.propHarmonic2Amp,
            p.propPitch, p.propDiameter, p.rotorDragFactor, p.ductThrustGain, p.electronicsPower, p.rotorTurbulence,
-           p.frameDragArea, p.frameDragConstant, p.quadMass, p.quadInvInertia, p.quadMotorPos, p.quadMotorDir,
+           p.washFactor, p.frameDragArea, p.frameDragConstant, p.quadMass, p.quadInvInertia, p.quadMotorPos,
+           p.quadMotorDir,
            p.maxVoltageSag, p.batInternalResistance, p.batVoltageCurve, p.quadBatCellCount, p.quadBatCapacityCharged,
            p.quadBatCapacity, p.minPropWashSpeed, p.maxPropWashSpeed, p.propWashAngleOfAttack, p.propWashFactor,
            p.ambientTemp);

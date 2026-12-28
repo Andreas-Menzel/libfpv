@@ -226,6 +226,9 @@ struct Lib {
     WindAmbient windAmbient;
     std::vector<WindSource> windSources;
     WindProbe windProbe;
+    // the drone's own wash as of the last tick (fpv_drone_get_wash)
+    std::array<WashParcel, kWashParcels> wash{};
+    Vec3 washWind;
 
     // the pilot character (fpv_pilot_set_support): what the game can do and
     // its default stand-in distances, metres

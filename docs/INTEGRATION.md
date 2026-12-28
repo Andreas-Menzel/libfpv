@@ -842,6 +842,30 @@ sheltered the drone is. DECISIONS D30 describes the model.
 - New entries in `CExplosion::aExplosions` (0xC88950, 16 entries of 0x7C
   bytes) become blasts.
 
+### The drone's own wake: dust, and rougher air
+
+The air the props have blown stays around for a few seconds: it runs along
+the ground and up walls, and in a room it comes back over the drone, which
+then flies in rough air. That needs nothing from the game but its
+collision. The game can show it, for example as dust:
+
+```c
+fpv_wash_parcel wash[FPV_MAX_WASH_PARCELS];
+uint32_t n = fpv_drone_get_wash(drone, wash, FPV_MAX_WASH_PARCELS); /* after the tick */
+for (uint32_t i = 0; i < n; i++) {
+    /* surface_normal is zero while the air has met no surface */
+    if (up(wash[i].surface_normal) > 0.5f && length(wash[i].velocity) > 2 * upm)
+        raise_dust(wash[i].position, wash[i].velocity, wash[i].radius, wash[i].material_id);
+}
+```
+
+Positions and velocities are host coordinates and units. `velocity` has
+the wind in it. During a replay there are no parcels.
+
+A drone whose preset names no `rotorTurbulence` stands perfectly still in
+calm air. `fpv_drone_set_turbulence(drone, 0.014f)` gives it at least that
+unsteady share of its thrust, which is what a 5" shows in its logs.
+
 ## The pilot
 
 In a game with a character, the character is the pilot: the drone launches

@@ -778,6 +778,9 @@ extern "C" FPV_API fpv_result fpv_drone_tick(fpv_drone *d, float frameDt, fpv_fr
         refreshVideoProbe(cur);
     }
     L.server->setGravity(L.effGravity());
+    if (stepped) L.wash = cur.wash;
+    else L.wash.fill(WashParcel{});
+    L.washWind = cur.wind;
     // clear of the ground it may have been placed on
     refreshWind(cur, stepped ? cur.pos : L.placedPos + L.gravityUp() * 0.1f, frameDt);
     if (stepped) refreshHearing(cur, pos, hearsFromPilot(), frameDt);

@@ -57,6 +57,11 @@ void fillRotation(StateInput &in, Quat q) {
 Vec3F toVec3F(Vec3 v) { return {v.x, v.y, v.z}; }
 
 // The preset's physical parameters as SimITL takes them (eepromName empty).
+// A gust of 1 m/s along the axis changes a hovering rotor's thrust by about
+// this share (blade element theory: a blade at 12 degrees meets it at 0.7 of
+// a 5" tip's 100 m/s; whoops and 7" props have about the same tip speed).
+constexpr float kThrustPerGust = 0.05f;
+
 StateInit toStateInit(const PhysicsParams &p) {
     StateInit s{};
     for (int i = 0; i < 4; i++) {
@@ -252,6 +257,7 @@ void Flight::spawn(const DronePreset &preset, Vec3 pos, Quat rot, Vec3 pilotPos)
     m_rcPathGain = -60;
     m_rcLossDb = m_rcLossTarget = 0;
     m_extraVideoDb = m_extraRcDb = 0;  // a new drone starts without the game's loss
+    m_leastTurbulence = 0;
     m_rcLastPacket = -1;
     teleport(pos, rot);
 }
@@ -305,6 +311,7 @@ Vec3 Flight::clearOfGround(Vec3 centre, Quat rot) {
 
 void Flight::teleport(Vec3 pos, Quat rot) {
     m_teleports++;
+    m_wash.clear();
     if (hanging()) {
         m_cargoPos = pos + (m_cargoPos - m_pos);
         m_cargoVel = {};
@@ -1117,7 +1124,61 @@ Vec3 Flight::updateWind(float dt) {
     }
     m_input.windVelocity = {com.x, com.y, com.z};
     for (int i = 0; i < 4; i++) m_input.rotorWind[i] = {hub[i].x, hub[i].y, hub[i].z};
+    updateWash(dt, com);
     return com;
+}
+
+// The drone's own wash (D106): the props' thrust of the last step sheds it,
+// the wind carries it, and what of it is where the drone is now moves the
+// air at the hubs on top of the wind.
+void Flight::updateWash(float dt, Vec3 wind) {
+    // what the game asks for beyond the preset's own rotorTurbulence
+    const float preset = m_preset.physics.rotorTurbulence;
+    const float own = std::sqrt(std::max(0.0f, m_leastTurbulence * m_leastTurbulence - preset * preset));
+    for (int i = 0; i < 4; i++) {
+        m_input.rotorUnsteady[i] = m_active ? own : 0.0f;
+        m_input.rotorWash[i] = {};
+    }
+    const float factor = m_preset.physics.washFactor;
+    if (!m_active || !(factor > 0)) {
+        m_wash.clear();
+        return;
+    }
+    const Mat3 rot = toMat3(m_rot);
+    WashField::Rotors r;
+    r.up = rot.col(1);
+    r.velocity = m_vel - wind;
+    Vec3 hub[4];
+    const float radius = 0.5f * m_preset.physics.propDiameter;
+    for (int i = 0; i < 4; i++) {
+        const Vec3 &lp = m_preset.physics.quadMotorPos[i];
+        hub[i] = m_pos + rot * Vec3{lp.x, lp.y, lp.z};
+        r.centre += hub[i] * 0.25f;
+        r.thrust += SimITL::Sim::getInstance().mSimState.motorsState[i].thrust;
+        r.discArea += kPi * radius * radius;
+    }
+    // turtle mode blows the other way
+    if (r.thrust < 0) {
+        r.thrust = -r.thrust;
+        r.up = -r.up;
+    }
+    m_wash.advance(dt, r, wind, [&](Vec3 o, Vec3 d, float maxDist, float &t, Vec3 &n, uint32_t &material) {
+        uint8_t mat;
+        uint32_t object;
+        if (!m_world->raycast(o, d, maxDist, m_simTime, t, n, mat, object)) return false;
+        material = mat;
+        return true;
+    });
+    if (m_wash.empty()) return;
+    const Vec3 com = m_wash.sample(m_pos).velocity * factor;
+    m_input.windVelocity.x += com.x;
+    m_input.windVelocity.y += com.y;
+    m_input.windVelocity.z += com.z;
+    for (int i = 0; i < 4; i++) {
+        WashAir air = m_wash.sample(hub[i]);
+        m_input.rotorWash[i] = toVec3F(air.velocity * factor);
+        m_input.rotorUnsteady[i] = std::hypot(m_input.rotorUnsteady[i], kThrustPerGust * air.unsteady * factor);
+    }
 }
 
 void Flight::step(float dt, const float channels[kChannelCount], bool radioLost) {
@@ -1300,6 +1361,7 @@ void Flight::step(float dt, const float channels[kChannelCount], bool radioLost)
     m_snap.vel = m_vel;
     m_snap.angVel = m_angVel;
     m_snap.wind = wind;
+    m_snap.wash = m_wash.parcels();
     m_snap.teleports = m_teleports;
     m_snap.portalPasses = m_portalPasses;
     m_snap.lastPortal = m_lastPortal;

@@ -33,6 +33,13 @@ target_include_directories(fpv_video_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/sha
 target_compile_features(fpv_video_tests PRIVATE cxx_std_17)
 add_test(NAME fpv_video_tests COMMAND fpv_video_tests)
 
+# The drone's own wash, without the library: it runs off over open ground,
+# comes back between walls, stays where it was blown and fades.
+add_executable(fpv_wash_tests test_wash.cpp ${PROJECT_SOURCE_DIR}/src/shared/world/wash.cpp)
+target_include_directories(fpv_wash_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/shared ${PROJECT_SOURCE_DIR}/include)
+target_compile_features(fpv_wash_tests PRIVATE cxx_std_17)
+add_test(NAME fpv_wash_tests COMMAND fpv_wash_tests)
+
 # The RC link's model, without the library: budget, packets, LQ, dynamic power.
 add_executable(fpv_rc_link_tests test_rc_link.cpp ${PROJECT_SOURCE_DIR}/src/shared/rc/rc_link.cpp
   ${PROJECT_SOURCE_DIR}/src/shared/video/video_link.cpp)

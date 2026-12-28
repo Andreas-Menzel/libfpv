@@ -123,6 +123,8 @@ public:
     virtual void setPilotPosition(Vec3 pos) = 0;
     // The game's extra loss on the video and RC links, dB (fpv_drone_set_link_loss).
     virtual void setLinkLoss(float videoDb, float rcDb) = 0;
+    // The least unsteady share of the rotors' thrust (fpv_drone_set_turbulence).
+    virtual void setTurbulence(float share) = 0;
     virtual void push(Vec3 velocity, bool replace) = 0;
     // Gravity, internal frame, m/s^2 (default {0, -9.81, 0}). Kept across drones.
     virtual void setGravity(Vec3 gravity) = 0;

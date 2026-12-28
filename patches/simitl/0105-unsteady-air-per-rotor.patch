@@ -1,0 +1,116 @@
+diff --git a/src/network/packets.h b/src/network/packets.h
+index 809722e..6792b6c 100644
+--- a/src/network/packets.h
++++ b/src/network/packets.h
+@@ -172,6 +172,15 @@ struct StateInput{
+   Vec3F windVelocity {};
+   Vec3F rotorWind[4] {};
+ 
++  // libfpv: the air at each hub that the drone's own props moved before, on
++  // top of rotorWind. It changes the inflow; the prop wash model below keeps
++  // to rotorWind, as it stands for the wake the quad is just dropping into.
++  Vec3F rotorWash[4] {};
++
++  // libfpv: unsteady share of each rotor's thrust (standard deviation) from
++  // the turbulent air it is in now, on top of StateInit::rotorTurbulence
++  float rotorUnsteady[4] {};
++
+   // libfpv: gravity, world frame, m/s^2. The host can turn it (a planet
+   // pulls towards its centre) or change its strength.
+   Vec3F gravity {0.0f, -9.81f, 0.0f};
+diff --git a/src/sim/physics.cpp b/src/sim/physics.cpp
+index d6c9d06..b715e1e 100644
+--- a/src/sim/physics.cpp
++++ b/src/sim/physics.cpp
+@@ -309,11 +309,23 @@ float Physics::motorTorque(float volts, float rpm, float kV, float R, float I0)
+   // Gauss-Markov process per rotor with this correlation time: most of its
+   // power below about 10 Hz, where a quad's rate loop feels it as bumps.
+   constexpr float ROTOR_TURBULENCE_TIME = 0.06f;  // s
++  // libfpv: the sideways part of that unsteady force, against the part along
++  // the axis. Fitted to a 5" quad's yaw rate error in hover (libfpv D106).
++  constexpr float ROTOR_SIDE_SHARE = 0.75f;
+ 
+-  // a standard normal sample
++  // a standard normal sample. From a generator of its own (xorshift32), not
++  // rand(): the gyro's noise and everything else that draws from rand() then
++  // stays as it is in still air, and every platform draws the same.
+   static float randn() {
+-    float u1 = std::max(static_cast<float>(rand()) / static_cast<float>(RAND_MAX), 1e-7f);
+-    float u2 = static_cast<float>(rand()) / static_cast<float>(RAND_MAX);
++    static uint32_t state = 0x2545F491u;
++    auto next = [] {
++      state ^= state << 13;
++      state ^= state >> 17;
++      state ^= state << 5;
++      return static_cast<float>(state >> 8) / 16777216.0f;
++    };
++    float u1 = std::max(next(), 1e-7f);
++    float u2 = next();
+     return std::sqrt(-2.0f * std::log(u1)) * std::cos(2.0f * float(M_PI) * u2);
+   }
+ 
+@@ -653,7 +665,9 @@ float Physics::motorTorque(float volts, float rpm, float kV, float R, float I0)
+       copy(rotorWind, state.rotorWind[i]);
+       const vec3 airVel = linVel - rotorWind;
+       // axial inflow through the props, positive when climbing along the thrust axis
+-      const auto vel = dot(airVel, up);
++      vec3 rotorWash;
++      copy(rotorWash, state.rotorWash[i]);
++      const auto vel = dot(airVel - rotorWash, up);
+       const float speed = length(airVel); // m/s
+       float speedFactor = std::min(speed / maxPropWashSpeed, 1.0f);
+ 
+@@ -782,10 +796,15 @@ float Physics::motorTorque(float volts, float rpm, float kV, float R, float I0)
+                      ductThrustFactor(mSimState->stateInit.ductThrustGain, mSimState->stateInit.propPitch, rpm, vel) *
+                      propHealthFactor * groundEffect * propwashEffect * propDamageEffect;
+       // libfpv: unsteady inflow
+-      if (mSimState->stateInit.rotorTurbulence > 0.0f) {
++      const float unsteady = std::hypot(mSimState->stateInit.rotorTurbulence, state.rotorUnsteady[i]);
++      motors[i].sideForce = 0.0f;
++      if (unsteady > 0.0f) {
+         const float a = std::min(1.0f, static_cast<float>(dt) / ROTOR_TURBULENCE_TIME);
+         motors[i].turbulence += -motors[i].turbulence * a + std::sqrt(2.0f * a) * randn();
+-        thrust *= std::max(0.0f, 1.0f + mSimState->stateInit.rotorTurbulence * motors[i].turbulence);
++        motors[i].sideTurbulence += -motors[i].sideTurbulence * a + std::sqrt(2.0f * a) * randn();
++        // the same eddies push the rotor sideways, across its arm: yaw
++        motors[i].sideForce = thrust * unsteady * ROTOR_SIDE_SHARE * motors[i].sideTurbulence;
++        thrust *= std::max(0.0f, 1.0f + unsteady * motors[i].turbulence);
+       }
+       // a prop spun backwards pushes the other way, with a less efficient
+       // (inverted) airfoil
+@@ -914,7 +933,9 @@ float Physics::motorTorque(float volts, float rpm, float kV, float R, float I0)
+       for (auto i = 0u; i < 4; i++) {
+         vec3 rotorWind;
+         copy(rotorWind, state.rotorWind[i]);
+-        vec3 localVel = xform_inv(rotation, linearVelocity - rotorWind);
++        vec3 rotorWash;
++        copy(rotorWash, state.rotorWash[i]);
++        vec3 localVel = xform_inv(rotation, linearVelocity - rotorWind - rotorWash);
+         localVel[1] = 0.0f;  // in the prop plane only
+         // the thrust carries the prop's damage; a windmilling prop's (negative, D47) pulls no air through
+         const float vh2 = std::max(motors[i].thrust, 0.0f) / (2.0f * AIR_RHO * discArea);
+@@ -1011,6 +1032,10 @@ float Physics::motorTorque(float volts, float rpm, float kV, float R, float I0)
+       auto force = xform(rotation, {0, motors[i].thrust, 0}) + rotorDrag[i];
+       auto rad = xform(rotation, motors[i].position);
+       total_moment = total_moment + cross(rad, force);
++      // libfpv: the unsteady air's push across the arm (sideForce) turns the
++      // quad; the four sideways forces themselves are too weak to matter
++      if (motors[i].sideForce != 0.0f)
++        total_moment = total_moment + get_axis(rotation, 1) * (motors[i].sideForce * length(motors[i].position));
+     }
+ 
+     vec3 angularVelocity;
+diff --git a/src/sim/state.h b/src/sim/state.h
+index f3f724b..713185f 100644
+--- a/src/sim/state.h
++++ b/src/sim/state.h
+@@ -82,6 +82,9 @@ namespace SimITL{
+     float escStartTime = 0.0f;
+     // libfpv: the rotor's unsteady thrust, unit variance (\see ROTOR_TURBULENCE_TIME)
+     float turbulence = 0.0f;
++    // libfpv: the same across the arm, unit variance, and the force it gives, N
++    float sideTurbulence = 0.0f;
++    float sideForce = 0.0f;
+   };
+ 
+   struct BatteryState {

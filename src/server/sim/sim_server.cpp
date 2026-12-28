@@ -767,6 +767,10 @@ void SimServer::setLinkLoss(float videoDb, float rcDb) {
     m_runner.call([&] { m_flight.setLinkLoss(videoDb, rcDb); });
 }
 
+void SimServer::setTurbulence(float share) {
+    m_runner.call([&] { m_flight.setTurbulence(share); });
+}
+
 void SimServer::push(Vec3 velocity, bool replace) {
     m_runner.post([this, velocity, replace] { m_flight.push(velocity, replace); });
 }

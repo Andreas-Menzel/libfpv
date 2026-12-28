@@ -12,6 +12,7 @@
 #include "input/channels.h"
 #include "rc/rc_link.h"
 #include "simapi/kamikaze_state.h"
+#include "world/wash.h"
 
 namespace fpv {
 
@@ -43,6 +44,7 @@ struct FlightSnapshot {
     uint32_t armingDisableFlags = 0;
     float altitude = -1;
     Vec3 wind;  // the air's velocity at the drone
+    std::array<WashParcel, kWashParcels> wash{};  // the drone's own wash (D106), id 0 = none
     bool cargo = false;          // something is carried
     bool cargoHanging = false;   // on a line
     bool cargoLineTaut = false;  // the line pulls (it lifts or drags the cargo)

@@ -466,6 +466,13 @@ FPV_API fpv_result fpv_drone_replace_props(fpv_drone *drone);
  * (fpv_drone_create) starts without. */
 #define FPV_LINK_LOSS_CUT_DB 100.0f
 FPV_API fpv_result fpv_drone_set_link_loss(fpv_drone *drone, float video_db, float rc_db);
+/* How restless the rotors' air is at least, in hover and in flight: the
+ * share of each rotor's thrust that comes and goes with its eddies (standard
+ * deviation, 0..0.2). A preset gives its own as `rotorTurbulence`, 0 if it
+ * says nothing: such a quad stands in the air as if on rails. Blackbox logs
+ * of 5" quads hovering outdoors match 0.014. The larger of the two counts.
+ * Kept until the drone is deleted; a new one starts with 0. */
+FPV_API fpv_result fpv_drone_set_turbulence(fpv_drone *drone, float share);
 /* Switches the physical preset (frame, motors, props, battery, camera). */
 FPV_API fpv_result fpv_drone_set_preset(fpv_drone *drone, const char *preset);
 
@@ -1222,6 +1229,27 @@ FPV_API fpv_result fpv_wind_set_sources(const fpv_wind_source *sources, uint32_t
  * units: the gust is about 40 m/s at that distance and weakens with the
  * distance (to a fifth at three times it). Once per explosion. */
 FPV_API fpv_result fpv_wind_add_blast(const float position[3], float radius);
+
+/* The air the drone's own props have blown. It stays in the world for a few
+ * seconds: it slows down, spreads, runs along the ground and up the walls it
+ * meets (the surfaces and objects libfpv has; not the raycast callback's), and
+ * the drone that flies back into it is shaken. A game draws with it what the
+ * air carries: dust, leaves, spray. */
+typedef struct fpv_wash_parcel {
+    uint32_t id;       /* counts up; the same parcel keeps its id */
+    uint32_t material_id;    /* of the surface it met last, see surface_normal */
+    float position[3]; /* host coords */
+    float velocity[3]; /* host units / s, the wind that carries it included */
+    float radius;      /* host units; the speed falls to 1/e of it there */
+    float age;         /* s since the props blew it */
+    float surface_point[3];  /* where it met the last surface, host coords */
+    float surface_normal[3]; /* zero: it has met none yet */
+} fpv_wash_parcel;
+
+#define FPV_MAX_WASH_PARCELS 120
+/* Copies at most `max` parcels to `out` and returns how many; 0 without a
+ * drone. Call it after fpv_drone_tick. */
+FPV_API uint32_t fpv_drone_get_wash(fpv_drone *drone, fpv_wash_parcel *out, uint32_t max);
 
 /* ===========================================================================
  * Kamikaze (only with FPV_INIT_KAMIKAZE)
