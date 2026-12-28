@@ -72,6 +72,7 @@ enum Op : uint16_t {
     kSetHostObstruction,
     kSetGravity,
     kSetLinkLoss,
+    kSetTurbulence,
     // the collision world
     kWorldSetMaterial,
     kWorldLoadStatic,

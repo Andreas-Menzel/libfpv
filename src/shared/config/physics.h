@@ -37,6 +37,7 @@ struct PhysicsParams {
     float ductThrustGain = 0.0f;
     float electronicsPower = 5.0f;  // watts besides the motors
     float rotorTurbulence = 0.0f;   // unsteady share of each rotor's thrust
+    float washFactor = 1.0f;        // how much of its own wash the quad feels (D67), 0 = none
 
     // frame
     Vec3 frameDragArea;

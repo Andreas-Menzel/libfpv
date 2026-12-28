@@ -1003,6 +1003,7 @@ void placeDrone(Vec3 pos, Quat rot) {
     notePlaced(pos, rot);
     L.chaseValid = false;
     L.windProbe.reset();
+    L.wash.fill(WashParcel{});
 }
 }  // namespace fpv
 
@@ -1083,6 +1084,7 @@ FPV_API fpv_result fpv_drone_create(const fpv_drone_desc *descIn, fpv_drone **ou
     L.spawnRot = rot;
     L.groundHold.active = false;
     L.windProbe.reset();  // the air around the last drone is not this one's
+    L.wash.fill(WashParcel{});
     L.drone.magic = 0xF9D0u;
     L.chaseValid = false;
     L.server->heartbeat();
@@ -1168,6 +1170,14 @@ FPV_API fpv_result fpv_drone_set_link_loss(fpv_drone *d, float video_db, float r
     if (!std::isfinite(video_db) || !std::isfinite(rc_db) || video_db < 0 || rc_db < 0)
         return setError(FPV_ERROR_INVALID_ARGUMENT, "video_db and rc_db must be finite and 0 or more");
     L.server->setLinkLoss(video_db, rc_db);
+    return FPV_OK;
+}
+
+FPV_API fpv_result fpv_drone_set_turbulence(fpv_drone *d, float share) {
+    REQUIRE_DRONE(d);
+    if (!std::isfinite(share) || share < 0 || share > 0.2f)
+        return setError(FPV_ERROR_INVALID_ARGUMENT, "the turbulence is a share of the thrust, 0 to 0.2");
+    L.server->setTurbulence(share);
     return FPV_OK;
 }
 
@@ -1532,6 +1542,32 @@ FPV_API fpv_result fpv_wind_add_blast(const float position[3], float radius) {
     if (!finite(p) || !(r > 0) || !std::isfinite(r)) return setError(FPV_ERROR_INVALID_ARGUMENT, "invalid blast");
     if (effWindEnabled()) L.server->addBlast(p, r);
     return FPV_OK;
+}
+
+FPV_API uint32_t fpv_drone_get_wash(fpv_drone *d, fpv_wash_parcel *out, uint32_t max) {
+    Lib &L = lib();
+    std::lock_guard<std::recursive_mutex> lock(L.mutex);
+    if (!L.initialized || !d || d != &L.drone || !L.droneExists || !out || L.replay.playing) return 0;
+    auto put3 = [](float o[3], Vec3 v) {
+        o[0] = v.x;
+        o[1] = v.y;
+        o[2] = v.z;
+    };
+    uint32_t count = 0;
+    for (const WashParcel &p : L.wash) {
+        if (p.id == 0) continue;
+        if (count >= max) break;
+        fpv_wash_parcel &o = out[count++];
+        o.id = p.id;
+        o.material_id = p.material;
+        put3(o.position, L.conv.posToHost(p.pos));
+        put3(o.velocity, L.conv.dirToHost(p.vel + L.washWind) * L.conv.unitsPerMeter());
+        o.radius = L.conv.lenToHost(p.radius);
+        o.age = p.age;
+        put3(o.surface_point, L.conv.posToHost(p.surfacePoint));
+        put3(o.surface_normal, L.conv.dirToHost(p.surfaceNormal));
+    }
+    return count;
 }
 
 // --- time ------------------------------------------------------------------------

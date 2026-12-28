@@ -158,6 +158,11 @@ for v1.
   current through `sqrt(R² + (2πfL)²)` at the electrical frequency, which
   is what limits a motor at speed. 0, the default, is SimITL's motor
   (D66).
+* `0038-unsteady-air-per-rotor.patch`: `StateInput::rotorWash` and
+  `StateInput::rotorUnsteady`, the drone's own wash at each rotor and the
+  unsteady share of each rotor's thrust it causes, and a sideways part of
+  that unsteadiness, which turns the drone in yaw. SimITL's noise comes
+  from its own generator instead of `rand()` (D67).
 
 ### D37. Client, server and shared code
 
@@ -1492,6 +1497,81 @@ Their hover throttles are 22.1 and 22.4 %; at full throttle the copy turns
 0.125 Ω). Reversing: take the keys out of the preset.
 
 ## Presentation
+
+### D67. The drone's own wake: `WashField`, `fpv_drone_get_wash`, `fpv_drone_set_turbulence` (patch `0038`)
+
+A simulated 5" stood in the air as if on rails. In calm hover the gyro of
+a real one shows 0.7 to 1.0 deg/s of roll and pitch and 0.4 to 0.5 deg/s
+of yaw (3 to 30 Hz, Blackbox logs of the 5" of D66); a preset without
+`rotorTurbulence` (D38) showed 0.02 on each axis, and even with it yaw
+stayed at 0.05: unsteady thrust alone hardly turns a quad in yaw. And the
+prop wash of SimITL knows only the present moment: the air a drone has
+blown was gone at once, wherever it went.
+
+**The wake.** `src/shared/world/wash.h` keeps the air the props have blown
+as 120 parcels, one every 0.05 s, for 6 s:
+
+- A parcel starts below the discs with the speed momentum theory gives
+  (twice the induced speed, in 0.71 of the disc's radius), widens as a
+  free jet does, and slows down with the momentum it holds: as 1 / radius
+  in the wake of a hover, as 1 / radius^2 from a fast drone, whose wake is
+  spread along its way.
+- It moves with the wind. A ray ahead of it, a few times a second, finds
+  surfaces; it runs on along them, each parcel to the next direction round.
+- After two surfaces it is in a corner or a room and turns back towards
+  the inflow of the props, which is how a room recirculates. At the props
+  it ends: the props make new wake of it.
+- The wind of the game does not know of the wake and the snapshot's wind
+  leaves it out.
+
+**On the drone.** Each rotor gets the mean air there (`rotorWash`: inflow
+and rotor drag) and its unsteadiness (`rotorUnsteady`, the turbulence of
+the air it is in, as a share of its thrust: 5 % of thrust per m/s). The
+mean wake stays out of SimITL's prop wash noise, which already stands for
+the drone's own fresh wake; counting it there shook a drone in a room
+until it fell. Unsteady thrust now has a sideways part (0.75 of it, slower
+than the thrust's), whose lever arm turns the drone in yaw.
+
+`washFactor` in a quad preset scales the wake's effect, 0 to 2, default 1;
+0 turns it off. The sideways part of `rotorTurbulence` stays.
+
+**The numbers** (RMS of the gyro, 3 to 30 Hz, roll / pitch / yaw, deg/s,
+the 5" of the logs):
+
+| | before | `washFactor` 0 | 1 |
+| --- | --- | --- | --- |
+| calm hover | 0.95 / 0.89 / 0.05 | 0.98 / 0.87 / 0.45 | 0.98 / 0.87 / 0.45 |
+| sinking at 6 m/s | 5.4 / 3.9 / 0.1 | 3.5 / 3.6 / 0.5 | 7.7 / 7.7 / 1.5 |
+| 0.5 m beside a wall, 1 m up | - | 0.97 / 0.86 / 0.45 | 1.16 / 0.99 / 0.51 |
+| in the middle of a 3 m room | - | 0.97 / 0.86 / 0.45 | 1.69 / 1.53 / 0.84 |
+
+The sinking values without the wake differ from run to run (3.5 to 6.8 in
+roll): the noise is a random draw and the prop wash comes in bursts.
+
+Only the hover is held against logs. The others follow from the model;
+no log of ours is from a room or a known distance to a wall. Open ground
+alone changes nothing at 0.6 to 2 m: the air leaves to all sides. It
+costs 1 to 3 us per step of the simulation.
+
+**`fpv_drone_set_turbulence`** is the least share of unsteady thrust a
+drone has, for games whose drones come from presets that name none.
+The shipped 5" presets keep theirs (none): with it a full-throttle cut at
+speed lands on either side of what `high_speed_throttle_cut` asks for,
+depending on the draw. The larger of the two counts, they do not add up.
+
+**`fpv_drone_get_wash`** gives the parcels to the game, with the surface
+each met and its material, for dust, leaves, grass or water. libfpv draws
+none of it.
+
+**SimITL's own generator.** It drew from `rand()`, which it shared with
+the video noise and everything else in the process, so new noise in the
+physics changed every other stream. Now it has its own.
+
+Tests: `fpv_wash_tests` (the wake alone), `own_wash` and
+`least_turbulence` in `fpv_tests`.
+
+**Reversing it.** `washFactor` 0 in `Physics` turns the wake off; the
+patch is separate from `0024`.
 
 ### D62. Hard hits on the prop disc damage the prop
 

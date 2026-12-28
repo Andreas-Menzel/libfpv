@@ -249,6 +249,11 @@ bool dispatch(SimServer &server, LoopbackSocket &s, uint16_t op, const std::stri
         if (wire::unpack(r, video, rc)) server.setLinkLoss(video, rc);
         return true;
     }
+    case wire::kSetTurbulence: {
+        float share = 0;
+        if (wire::unpack(r, share)) server.setTurbulence(share);
+        return true;
+    }
     case wire::kPush: {
         Vec3 v;
         bool replace = false;

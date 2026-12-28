@@ -19,6 +19,7 @@
 #include "simapi/state.h"
 #include "world/collision.h"
 #include "world/drone_shape.h"
+#include "world/wash.h"
 #include "world/wind.h"
 #include "video/video_link.h"
 #include "rc/rc_link.h"
@@ -104,6 +105,8 @@ public:
     Vec3 pilotPosition() const { return m_pilotPos; }
     void setPilotPosition(Vec3 p) { m_pilotPos = p; }  // simulation thread
     // The game's extra loss on each link, dB (fpv_drone_set_link_loss; simulation thread).
+    // The least unsteady share of the rotors' thrust (fpv_drone_set_turbulence; simulation thread).
+    void setTurbulence(float share) { m_leastTurbulence = share; }
     void setLinkLoss(float videoDb, float rcDb) {
         m_extraVideoDb = videoDb;
         m_extraRcDb = rcDb;
@@ -155,6 +158,7 @@ private:
     void updateRcLink();
     void pushRcLinkStats();
     Vec3 updateWind(float dt);
+    void updateWash(float dt, Vec3 wind);
     void recordImpact(const Contact &c, float speed, float impulse, int motor);
     // drops the contacts in a portal's hole from m_contacts (from `first` on)
     void dropPortalHoleContacts(size_t first);
@@ -209,6 +213,8 @@ private:
     WindState m_wind;  // simulation thread
     WindClock m_windClock;
     std::vector<WindBlast> m_blasts;
+    WashField m_wash;  // the drone's own wash (D67)
+    float m_leastTurbulence = 0;  // the game's (fpv_drone_set_turbulence)
 
     StateInput m_input{};
     std::vector<Contact> m_contacts;

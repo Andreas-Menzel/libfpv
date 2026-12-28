@@ -1769,6 +1769,126 @@ void testMotorInductance() {
     CHECK(runs[1].amps < 0.9f * runs[0].amps, "and current: %.1f A against %.1f A", runs[1].amps, runs[0].amps);
 }
 
+// Sticks (angle mode, armed) that hold the drone `up` metres above `spot`;
+// `integral` is the throttle's, 0 at the start.
+void holdAt(Session &s, const Host &h, const float spot[3], float up, float &integral) {
+    float at[3];
+    for (int i = 0; i < 3; i++) at[i] = s.f.position[i] - spot[i];
+    float e = std::clamp((up - h.up(at)) * 1.5f, -1.5f, 3.0f) - h.up(s.f.velocity);
+    integral = std::clamp(integral + e * 0.004f, -1.0f, 1.0f);
+    s.rc.ch[2] = std::clamp(-0.3f + integral + e * 0.15f, -1.0f, 1.0f);
+    s.rc.ch[0] = std::clamp((-1.2f * h.right(at) - h.right(s.f.velocity)) * 0.3f, -0.5f, 0.5f);
+    s.rc.ch[1] = std::clamp((-1.2f * h.fwd(at) - h.fwd(s.f.velocity)) * 0.3f, -0.5f, 0.5f);
+}
+
+// fpv_drone_set_turbulence: a preset without turbulence of its own hovers
+// as if on rails; with a share it is as restless as asked for, in yaw too.
+void testLeastTurbulence() {
+    Host h(fpv_coords_preset(FPV_COORDS_Y_UP_RIGHT_HANDED, 1));
+    float still[2] = {0, 0}, rough[2] = {0, 0};
+    loadWorld(makeLevel(h, 100, 0));
+    for (int on = 0; on < 2; on++) {
+        Session s;
+        float p[3];
+        h.pos(0, 0, 0, p);
+        s.spawn(p, "freestyler-5");
+        CHECK(fpv_drone_set_turbulence(s.drone, -0.1f) == FPV_ERROR_INVALID_ARGUMENT, "negative refused");
+        CHECK(fpv_drone_set_turbulence(s.drone, NAN) == FPV_ERROR_INVALID_ARGUMENT, "NaN refused");
+        CHECK(fpv_drone_set_turbulence(s.drone, on ? 0.014f : 0.0f) == FPV_OK, "set: %s", fpv_last_error());
+        s.rc.ch[5] = 1;
+        s.arm();
+        float integral = 0;
+        s.run(5.0f, [&](float) { holdAt(s, h, p, 10.0f, integral); });
+        double tilt = 0, yaw = 0;
+        int n = 0;
+        s.run(5.0f, [&](float) {
+            holdAt(s, h, p, 10.0f, integral);
+            float all = 0, up = 0;
+            for (int k = 0; k < 3; k++) {
+                all += s.f.angular_velocity[k] * s.f.angular_velocity[k];
+                up += s.f.angular_velocity[k] * h.U[k];
+            }
+            yaw += up * up;
+            tilt += all - up * up;
+            n++;
+        });
+        float *out = on ? rough : still;
+        out[0] = (float)std::sqrt(tilt / n) * 57.3f;
+        out[1] = (float)std::sqrt(yaw / n) * 57.3f;
+        CHECK(s.armed(), "still flying");
+        s.destroy();
+    }
+    std::printf("    hover, deg/s: tilt %.2f, yaw %.2f; with 0.014: tilt %.2f, yaw %.2f\n", still[0], still[1], rough[0], rough[1]);
+    CHECK(rough[0] > 0.7f && rough[0] > 2 * still[0], "it moves about: %.2f against %.2f deg/s", rough[0], still[0]);
+    CHECK(rough[1] > 0.2f && rough[1] > 2 * still[1], "in yaw too: %.2f against %.2f deg/s", rough[1], still[1]);
+    CHECK(rough[0] < 5 && rough[1] < 3, "but only that much: %.2f, %.2f deg/s", rough[0], rough[1]);
+}
+
+// The drone's own wash (D67) as the host gets it, in Z-up centimetres, and
+// what it does to the drone: a hover over the floor sheds parcels that meet
+// it, a new spot starts with still air, and between walls the same hover is
+// rougher than in the open.
+void testOwnWash() {
+    Host h(fpv_coords_preset(FPV_COORDS_Z_UP_LEFT_HANDED, 100));
+    fpv_global_terminate();
+    init(h.cs);
+    float roughness[2] = {0, 0};
+    for (int walls = 0; walls < 2; walls++) {
+        World level = makeLevel(h, 300, 0);
+        for (int i = 0; walls && i < 4; i++) {
+            const float c[5] = {-1.5f, 1.5f, 1.5f, -1.5f, -1.5f}, d[5] = {-1.5f, -1.5f, 1.5f, 1.5f, -1.5f};
+            float q[4][3];
+            h.pos(c[i], 0, d[i], q[0]);
+            h.pos(c[i + 1], 0, d[i + 1], q[1]);
+            h.pos(c[i + 1], 4, d[i + 1], q[2]);
+            h.pos(c[i], 4, d[i], q[3]);
+            level.quad(q[0], q[1], q[2], q[3]);
+        }
+        loadWorld(level);
+        Session s;
+        float p[3];
+        h.pos(0, 0, 0, p);
+        s.spawn(p, "freestyler-5");
+        fpv_wash_parcel wash[FPV_MAX_WASH_PARCELS];
+        CHECK(fpv_drone_get_wash(s.drone, wash, FPV_MAX_WASH_PARCELS) == 0, "a new drone's air is still");
+        s.rc.ch[5] = 1;  // angle mode
+        s.arm();
+        float integral = 0;
+        double sum = 0;
+        int count = 0;
+        s.run(12.0f, [&](float t) {
+            holdAt(s, h, p, 1.0f, integral);
+            if (t < 6) return;
+            const float *w = s.f.angular_velocity;
+            sum += w[0] * w[0] + w[1] * w[1] + w[2] * w[2];
+            count++;
+        });
+        roughness[walls] = (float)std::sqrt(sum / std::max(count, 1));
+        CHECK(s.armed(), "still flying%s", walls ? " between the walls" : "");
+        uint32_t n = fpv_drone_get_wash(s.drone, wash, FPV_MAX_WASH_PARCELS);
+        CHECK(n > 5 && n <= FPV_MAX_WASH_PARCELS, "%u parcels", n);
+        CHECK(fpv_drone_get_wash(s.drone, wash, 3) == 3, "no more than asked for");
+        fpv_drone_get_wash(s.drone, wash, FPV_MAX_WASH_PARCELS);
+        int onFloor = 0;
+        for (uint32_t i = 0; i < n; i++) {
+            const fpv_wash_parcel &a = wash[i];
+            CHECK(a.id != 0 && a.radius > 0.02f * h.upm && a.radius < 5 * h.upm, "radius %.1f", a.radius);
+            if (h.dir(a.surface_normal, h.U) < 0.99f) continue;
+            onFloor++;
+            float at[3];
+            for (int k = 0; k < 3; k++) at[k] = a.surface_point[k] - p[k];
+            CHECK(std::fabs(h.up(at)) < 0.05f, "it met the floor at %.2f m", h.up(at));
+        }
+        if (!walls) CHECK(onFloor > 60, "the floor turned %d of %u parcels", onFloor, n);
+        fpv_drone_reset(s.drone, p, nullptr);
+        CHECK(fpv_drone_get_wash(s.drone, wash, FPV_MAX_WASH_PARCELS) == 0, "a reset leaves still air");
+        s.destroy();
+    }
+    std::printf("    hover 1 m up: %.4f rad/s in the open, %.4f between walls 3 m apart\n", roughness[0], roughness[1]);
+    CHECK(roughness[1] > 1.2f * roughness[0], "its own wash shakes it between walls: %.4f, open %.4f", roughness[1], roughness[0]);
+    CHECK(roughness[1] < 0.3f, "but it can be flown: %.4f rad/s", roughness[1]);
+}
+
 // Stick directions in every host convention: pitch forward flies forward,
 // roll right flies right, yaw right turns clockwise seen from above.
 void testAxes(fpv_coords_preset_id preset, float upm, const char *name) {
@@ -7431,6 +7551,8 @@ int main(int argc, char **argv) {
         {"idle_attitude", testIdleAttitude},
         {"zero_throttle_dive", testZeroThrottleDive},
         {"motor_inductance", testMotorInductance},
+        {"own_wash", testOwnWash},
+        {"least_turbulence", testLeastTurbulence},
         {"battery_endurance", testBatteryEndurance},
         {"air65_blackbox", testAir65Blackbox},
         {"wall_crash", testWallCrash},

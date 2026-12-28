@@ -159,7 +159,8 @@ add_library(fpv_shared OBJECT
   src/shared/video/video_link.cpp
   src/shared/world/collision.cpp
   src/shared/world/drone_shape.cpp
-  src/shared/world/wind.cpp)
+  src/shared/world/wind.cpp
+  src/shared/world/wash.cpp)
 libfpv_part(fpv_shared)
 target_include_directories(fpv_shared PRIVATE ${PROJECT_SOURCE_DIR}/third_party)
 if(LIBFPV_SPLIT_PROCESS)
