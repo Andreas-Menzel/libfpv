@@ -6927,6 +6927,7 @@ void testHearingFarEcho() {
     fpv_set_view(FPV_VIEW_LOS);
     CHECK(fpv_audio_configure(48000, 2) == FPV_OK, "audio configure");
     fpv_audio_set_volume(1.0f);
+    fpv_audio_set_beep_volume(0.0f);  // a Betaflight beep has a volume of its own
     // idles 2 s, then the motor sound is muted: the level before (dB) and
     // 0.20-0.32 s after (the direct sound is gone after 0.18 s, the echo,
     // 117 m by way of the cliff, lasts until 0.34 s)
@@ -6934,20 +6935,25 @@ void testHearingFarEcho() {
         s.arm();
         // the probes find the cliff, the echo fades in and the motors' idle settles
         s.run(4.0f);
-        std::vector<float> out, buf(480 * 2);
-        for (int i = 0; i < 260; i++) {
-            fpv_audio_set_volume(i < 200 ? 1.0f : 0.0f);
-            s.run(0.01f);
-            fpv_audio_read(buf.data(), 480);
-            out.insert(out.end(), buf.begin(), buf.end());
+        // The four motors idle at almost the same rpm and beat: one short
+        // window lies up to 9 dB beside the next. So the sound is muted
+        // several times, and the mean power counts.
+        const int mutes = 6;
+        std::vector<float> buf(480 * 2);
+        double idle = 0, rest = 0;
+        for (int k = 0; k < mutes; k++) {
+            for (int i = 0; i < 260; i++) {
+                fpv_audio_set_volume(i < 200 ? 1.0f : 0.0f);
+                s.run(0.01f);
+                fpv_audio_read(buf.data(), 480);
+                double e = 0;
+                for (float v : buf) e += (double)v * v;
+                if (i >= 100 && i < 195) idle += e / buf.size() / 95;
+                if (i >= 220 && i < 232) rest += e / buf.size() / 12;
+            }
         }
-        auto lvl = [&](int from, int to) {
-            double e = 0;
-            for (int k = from * 960; k < to * 960 && k < (int)out.size(); k++) e += (double)out[k] * out[k];
-            return 10 * std::log10(e / std::max(1, (to - from) * 960) + 1e-20);
-        };
-        before = lvl(150, 195);
-        double after = lvl(220, 232);
+        before = 10 * std::log10(idle / mutes + 1e-20);
+        double after = 10 * std::log10(rest / mutes + 1e-20);
         fpv_audio_set_volume(1.0f);
         s.rc.ch[4] = -1;  // disarm
         s.run(0.5f);
@@ -6964,6 +6970,7 @@ void testHearingFarEcho() {
     // wall's low-pass, the echo does not (5-12 dB under it seen)
     CHECK(withCliff > without + 4.0, "the cliff's echo outlasts the sound (%.1f vs %.1f dB)", withCliff, without);
     CHECK(withCliff > before - 15.0, "and is loud enough to hear (%.1f dB, idling %.1f dB)", withCliff, before);
+    fpv_audio_set_beep_volume(0.1f);
     cliff.flags = 0;
     fpv_material_set(10, &cliff);
     fpv_set_view(FPV_VIEW_FPV);
