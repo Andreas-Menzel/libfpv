@@ -7,7 +7,8 @@
 # so a README change doesn't redeploy. Running it by hand always deploys.
 # The tag is pushed only after a deploy that went through, so a failed or
 # cancelled run is retried by the next push. The VPS accepts the deploy key
-# only for rrsync into the site's folder.
+# only for rrsync into the site's folder. Forks build and test, without a
+# deploy or a tag.
 name: Web
 
 on:
@@ -87,6 +88,9 @@ jobs:
   deploy-1:
     name: Deploy (try 1)
     needs: build
+    # Only the original repository has the server's key. A fork builds and
+    # tests; the other tries and the tag need this job, so they are skipped.
+    if: github.repository == 'hammerill/libfpv'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     # No deployment record here: a try that couldn't connect would be recorded
