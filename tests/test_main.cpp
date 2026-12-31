@@ -2313,8 +2313,8 @@ TwigRun flyThroughTwigs(const Host &h, float speed, float diameter, bool breakab
         }
         if (hitAt < 0 && s.f.impact_count) {
             hitAt = i;
-            for (int k = 0; k < 4; k++)
-                if (s.f.motors[k].rpm - was[k] < s.f.motors[motor].rpm - was[motor]) motor = k;
+            for (uint32_t k = s.f.impact_count; k > 0; k--)  // the first prop that hit
+                if (s.f.impacts[k - 1].motor_index >= 0) motor = s.f.impacts[k - 1].motor_index;
             rpm0 = was[motor];
             speed0 = speedWas;
             up0 = upLow = h.up(s.f.position);
@@ -2377,6 +2377,13 @@ void testTwigs() {
                   solid.tilt, solid.rate);
             lastDamage = r.damage;
         }
+    }
+    // nor does it where, leaning forward, a rear arm grazes the twig above the
+    // cut: a glancing hit brings more than its speed straight at the twig,
+    // which stood there like a wall and threw the drone over
+    for (int mm = 105; mm <= 112; mm++) {
+        TwigRun r = flyThroughTwigs(h, 10, 0.010f, true, {0}, true, 0.001f * mm);
+        CHECK(r.broke >= 1 && r.flying && r.tilt < 25, "%d mm beside it: it flies on (%.0f deg, %.0f deg/s)", mm, r.tilt, r.rate);
     }
     // hits add up: four 10 mm twigs break the prop, two don't
     TwigRun two = flyThroughTwigs(h, 5, 0.010f, true, {0, 1.5f});
@@ -3547,12 +3554,23 @@ void testWindSources() {
     // on the ground under it: the wake lands here and turns outwards
     float ground, peak, groundUp;
     windAtDrone(s, h, 0.5f, ground, peak, &groundUp);
-    // in the column, 4 m below the disc
+    // in the column, 4 m below the disc. Its gusts are a quarter of its speed
+    // and stay where they are for minutes: the mean of eight places
     float rot[4] = {0, 0, 0, 1};
-    h.pos(0, 4, 0, p);
-    fpv_drone_reset(s.drone, p, rot);
-    float wash, up;
-    windAtDrone(s, h, 0.3f, wash, peak, &up);
+    float wash = 0, up = 0;
+    const int looks = 8;
+    for (int i = 0; i < looks; i++) {
+        float w, u;
+        const float at = 35.0f * (looks - 1 - i);  // the last one is where it was
+        h.pos(at, 8, 0, src.position);
+        CHECK(fpv_wind_set_sources(&src, 1) == FPV_OK, "set_sources: %s", fpv_last_error());
+        h.pos(at, 4, 0, p);
+        fpv_drone_reset(s.drone, p, rot);
+        s.run(0.05f);
+        windAtDrone(s, h, 0.3f, w, peak, &u);
+        wash += w / looks;
+        up += u / looks;
+    }
     // beside the rotor, on the ground: the wake spreads outwards
     h.pos(9, 0, 0, p);
     fpv_drone_reset(s.drone, p, rot);

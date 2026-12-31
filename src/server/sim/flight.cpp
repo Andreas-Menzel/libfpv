@@ -1050,9 +1050,14 @@ void Flight::cutTwig(int motor, Vec3 hub, const CollisionWorld::BreakableTriangl
 bool Flight::meetTwig(Vec3 at, Vec3 normal, float depth, Vec3 surfaceVel, float work, float &impulse) {
     Vec3 r = at - m_pos;
     Mat3 invI = worldInvInertia();
-    float approach = -dot(m_vel + cross(m_angVel, r) - surfaceVel, normal);
-    float invMass = 1.0f / m_mass + dot(normal, cross(invI * cross(r, normal), r));
-    float brings = approach > 0 ? 0.5f * approach * approach / invMass : 0.0f;
+    const Vec3 v = m_vel + cross(m_angVel, r) - surfaceVel;
+    const float speed = length(v), approach = -dot(v, normal);
+    auto invMassAlong = [&](Vec3 n) { return 1.0f / m_mass + dot(n, cross(invI * cross(r, n), r)); };
+    // all of its speed there, as pushThroughTwig takes it, not only the part
+    // straight at the twig: a glancing hit bends it over as well. Else one
+    // that the drone snaps head-on would stand like a wall for an arm that
+    // grazes it, and throw the drone over.
+    float brings = approach > 0 ? 0.5f * speed * speed / invMassAlong(v / speed) : 0.0f;
     if (std::max(brings, m_mass * length(m_gravity) * kTwigBend) >= work) {
         impulse = pushThroughTwig(at, surfaceVel, work);
         snapTwig(at);
@@ -1060,7 +1065,7 @@ bool Flight::meetTwig(Vec3 at, Vec3 normal, float depth, Vec3 surfaceVel, float 
     }
     impulse = 0;
     if (approach > 0) {
-        impulse = approach * (approach > kRestingSpeed ? 1.0f + kTwigBounce : 1.0f) / invMass;
+        impulse = approach * (approach > kRestingSpeed ? 1.0f + kTwigBounce : 1.0f) / invMassAlong(normal);
         m_vel += normal * (impulse / m_mass);
         m_angVel += invI * cross(r, normal * impulse);
     }

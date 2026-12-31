@@ -1746,6 +1746,12 @@ by its energy:
   its speed or by its weight over the 10 cm a twig bends (`kTwigBend`).
   Otherwise the drone bounces off it (`meetTwig`): a 25 g whoop off an
   8 mm twig at 3 m/s, which a 5" doesn't notice.
+  Its speed is all of it at that point, not the part along the contact's
+  normal: a drone leaning forward cuts a twig with a front prop and grazes it
+  with a rear arm, higher up. By the normal part alone (1.5 J of 6.4) a 10 mm
+  twig (2 J) held there and threw the drone over: in 14 of 252 flights past
+  one at 7 to 18 m/s, all at 9 to 11 m/s and a matter of millimetres. Now in
+  none, and none leans over by more than 17 degrees.
 
 A twig is a mesh of a few long triangles and is hit once, not once per
 triangle and step: for 0.15 s nothing within 10 cm of the place where one
