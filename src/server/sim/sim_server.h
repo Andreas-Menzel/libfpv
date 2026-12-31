@@ -87,6 +87,7 @@ public:
     void snapshots(FlightSnapshot &prev, double &prevWall, FlightSnapshot &cur, double &curWall) override {
         m_runner.snapshots(prev, prevWall, cur, curWall);
     }
+    void wash(WashParcels &out) override { m_runner.wash(out); }
     void takeImpacts(std::vector<ImpactEvent> &out) override { m_runner.takeImpacts(out); }
     void takeSamples(std::vector<PoseSample> &out) override { m_runner.takeSamples(out); }
     void takeBlackbox(std::string &out) override { m_runner.takeBlackbox(out); }

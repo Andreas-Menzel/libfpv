@@ -350,11 +350,12 @@ public:
             double pw = 0, cw = 0;
             std::vector<PoseSample> samples;
             std::string blackbox;
-            if (wire::unpack(r, p, pw, c, cw, samples, blackbox)) {
+            if (wire::unpack(r, p, pw, c, cw, m_washIn, samples, blackbox)) {
                 m_prev = p;
                 m_prevWall = pw;
                 m_cur = c;
                 m_curWall = cw;
+                m_wash = m_washIn;
                 // takeSamples hands them on
                 m_samples.insert(m_samples.end(), samples.begin(), samples.end());
                 if (m_samples.size() > kPoseSampleCap)
@@ -367,6 +368,10 @@ public:
         prevWall = m_prevWall;
         cur = m_cur;
         curWall = m_curWall;
+    }
+    void wash(WashParcels &out) override {
+        std::lock_guard<std::mutex> lock(m_snapMutex);
+        out = m_wash;
     }
     void takeSamples(std::vector<PoseSample> &out) override {
         std::lock_guard<std::mutex> lock(m_snapMutex);
@@ -620,6 +625,7 @@ private:
     std::atomic<bool> m_paused{false}, m_autoPaused{false};
     std::mutex m_snapMutex;
     FlightSnapshot m_prev, m_cur;
+    WashParcels m_wash{}, m_washIn{};   // from kSnapshots replies, for wash
     std::vector<PoseSample> m_samples;  // from kSnapshots replies, for takeSamples
     std::string m_blackbox;             // and the blackbox's log, for takeBlackbox
     double m_prevWall = 0, m_curWall = 0;

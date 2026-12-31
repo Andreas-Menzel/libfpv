@@ -178,6 +178,9 @@ public:
     // --- state ---------------------------------------------------------------------------
     // The latest two snapshots and the wallSeconds() each was taken at.
     virtual void snapshots(FlightSnapshot &prev, double &prevWall, FlightSnapshot &cur, double &curWall) = 0;
+    // The drone's own wash (D106) at the latest snapshot; id 0 = no parcel.
+    // Call after snapshots(). Into the caller's store, not on the stack.
+    virtual void wash(WashParcels &out) = 0;
     // Impacts since the last call, oldest first.
     virtual void takeImpacts(std::vector<ImpactEvent> &out) = 0;
     // The drone's PoseSamples since the last call, oldest first (at most

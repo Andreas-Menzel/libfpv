@@ -250,6 +250,7 @@ void Runner::stepOnce(double wall, int periods) {
     m_prev = m_cur;
     m_prevWall = m_curWall;
     m_cur = s;
+    m_wash = m_flight.washParcels();
     m_curWall = wall;
     // a pause that reads the sticks (setInputWhilePaused): a replay's free
     // camera flies with them, as when the pause holds the drone (pollHeld)
@@ -451,6 +452,11 @@ void Runner::snapshots(FlightSnapshot &prev, double &prevWall, FlightSnapshot &c
     prevWall = m_prevWall;
     cur = m_cur;
     curWall = m_curWall;
+}
+
+void Runner::wash(WashParcels &out) {
+    std::lock_guard<std::mutex> lock(m_snapMutex);
+    out = m_wash;
 }
 
 void Runner::takeImpacts(std::vector<ImpactEvent> &out) {

@@ -1580,7 +1580,6 @@ void Flight::step(float dt, const float channels[kChannelCount], bool radioLost)
     m_snap.vel = m_vel;
     m_snap.angVel = m_angVel;
     m_snap.wind = wind;
-    m_snap.wash = m_wash.parcels();
     m_snap.teleports = m_teleports;
     m_snap.portalPasses = m_portalPasses;
     m_snap.lastPortal = m_lastPortal;

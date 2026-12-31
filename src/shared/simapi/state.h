@@ -45,7 +45,6 @@ struct FlightSnapshot {
     uint32_t armingDisableFlags = 0;
     float altitude = -1;
     Vec3 wind;  // the air's velocity at the drone
-    std::array<WashParcel, kWashParcels> wash{};  // the drone's own wash (D106), id 0 = none
     bool cargo = false;          // something is carried
     bool cargoHanging = false;   // on a line
     bool cargoLineTaut = false;  // the line pulls (it lifts or drags the cargo)
@@ -70,6 +69,11 @@ struct FlightSnapshot {
     WarheadSnapshot warhead;
     float payloadMass = 0, totalMass = 0;  // kg
 };
+
+// Callers keep two of these on the stack, and a web page's whole stack is
+// 64 KB (Emscripten's default), where running over it is not noticed but
+// writes into other data. Anything large gets its own call (Server::wash).
+static_assert(sizeof(FlightSnapshot) <= 2048, "FlightSnapshot lives on the stack: keep large data out of it");
 
 // The drone's state at one simulation step, for the flight recorder
 // (src/client/replay): kept by the server at kPoseSampleHz, more often than

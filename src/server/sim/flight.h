@@ -76,6 +76,7 @@ public:
     void step(float dt, const float channels[kChannelCount], bool radioLost);
 
     const FlightSnapshot &snapshot() const { return m_snap; }
+    const WashParcels &washParcels() const { return m_wash.parcels(); }
     // Impacts accumulated since the last call.
     void takeImpacts(std::vector<ImpactEvent> &out);
 

@@ -77,6 +77,7 @@ public:
 
     // Latest two snapshots with the wall time they were produced.
     void snapshots(FlightSnapshot &prev, double &prevWall, FlightSnapshot &cur, double &curWall);
+    void wash(WashParcels &out);
     void takeImpacts(std::vector<ImpactEvent> &out);
     void takeSamples(std::vector<PoseSample> &out);
     void takeBlackbox(std::string &out);
@@ -144,6 +145,7 @@ private:
 
     std::mutex m_snapMutex;
     FlightSnapshot m_prev, m_cur;
+    WashParcels m_wash{};  // at m_cur
     double m_prevWall = 0, m_curWall = 0;
     std::vector<ImpactEvent> m_impacts;
     // the recorder's samples (PoseSample), every m_sampleStride-th step

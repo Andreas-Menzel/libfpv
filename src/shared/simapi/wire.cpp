@@ -27,7 +27,7 @@ std::string protocolId() {
 #if !defined(_WIN32)
     id += std::to_string(sizeof(void *)) + "/";
 #endif
-    id += std::to_string(sizeof(FlightSnapshot)) + "/" +
+    id += std::to_string(sizeof(FlightSnapshot)) + "/" + std::to_string(sizeof(WashParcels)) + "/" +
           std::to_string(sizeof(ImpactEvent)) + "/" + std::to_string(sizeof(PhysicsParams)) + "/" +
           std::to_string(sizeof(Triangle)) + "/" + std::to_string(sizeof(Material)) + "/" +
           std::to_string(sizeof(PortalLink)) + "/" + std::to_string(sizeof(PoseSample)) + "/" +

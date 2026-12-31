@@ -21,7 +21,7 @@ constexpr int kWashParcels = 120;
 constexpr float kWashShedInterval = 0.05f;  // s
 constexpr float kWashLife = kWashShedInterval * kWashParcels;  // s
 
-// Plain data: it goes into the snapshot as it is.
+// Plain data: libfpv-server sends it as it is.
 struct WashParcel {
     Vec3 pos;
     Vec3 vel;                // through the air around it
@@ -35,6 +35,8 @@ struct WashParcel {
     uint32_t id = 0;         // counts up, 0 = no parcel
     uint32_t bounces = 0;
 };
+
+using WashParcels = std::array<WashParcel, kWashParcels>;
 
 // What a rotor feels of the wash at its hub.
 struct WashAir {
@@ -60,7 +62,7 @@ public:
     void advance(float dt, const Rotors &rotors, Vec3 wind, const Raycast &ray);
     WashAir sample(Vec3 p) const;
 
-    const std::array<WashParcel, kWashParcels> &parcels() const { return m_parcels; }
+    const WashParcels &parcels() const { return m_parcels; }
     bool empty() const { return m_alive == 0; }
 
 private:
@@ -68,7 +70,7 @@ private:
     void shed(const Rotors &rotors, const Raycast &ray);
     void meetSurface(WashParcel &p, const Raycast &ray);
 
-    std::array<WashParcel, kWashParcels> m_parcels{};  // a ring, m_next is the oldest
+    WashParcels m_parcels{};  // a ring, m_next is the oldest
     int m_next = 0, m_alive = 0;
     uint32_t m_id = 0;
     float m_sinceShed = 0;

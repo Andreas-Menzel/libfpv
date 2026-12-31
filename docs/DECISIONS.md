@@ -1631,6 +1631,12 @@ as 120 parcels, one every 0.05 s, for 6 s:
   it ends: the props make new wake of it.
 - The wind of the game does not know of the wake and the snapshot's wind
   leaves it out.
+- The parcels (9.6 KB) are not in `FlightSnapshot` but fetched on their
+  own, once a frame (`Server::wash`). In the snapshot they were on the
+  stack twice in every function that reads it: `fpv_drone_tick` took 31 KB
+  instead of 11 KB, of the 64 KB a web page has by default: the likely
+  cause of the web build's crash in `kamikaze_install` ("function signature
+  mismatch"). The snapshot's size now has a limit (`state.h`).
 
 **On the drone.** Each rotor gets the mean air there (`rotorWash`: inflow
 and rotor drag) and its unsteadiness (`rotorUnsteady`, the turbulence of

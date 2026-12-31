@@ -395,12 +395,14 @@ bool dispatch(SimServer &server, LoopbackSocket &s, uint16_t op, const std::stri
         FlightSnapshot prev, cur;
         double prevWall = 0, curWall = 0;
         server.snapshots(prev, prevWall, cur, curWall);
-        // and the recorder's samples, in the same round trip
+        // and the wash and the recorder's samples, in the same round trip
+        WashParcels wash;
+        server.wash(wash);
         std::vector<PoseSample> samples;
         server.takeSamples(samples);
         std::string blackbox;
         server.takeBlackbox(blackbox);
-        return reply(s, op, prev, prevWall, cur, curWall, samples, blackbox);
+        return reply(s, op, prev, prevWall, cur, curWall, wash, samples, blackbox);
     }
     case wire::kTakeImpacts: {
         std::vector<ImpactEvent> impacts;
