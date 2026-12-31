@@ -1787,6 +1787,27 @@ front right prop's outer half; "solid" is the same stick without the flag):
 | 10 mm, two / four in a row | | damage 0.71 / 1.00, prop broken |
 | 30 mm, 10 m/s | | prop stops, damage 0.77, -0.9 m/s, turns over |
 
+### D108. A broken prop is quieter than a whole one
+
+The synth took a damaged prop for a whole one with more hiss (up to 3.5
+times) and a wobble. Betaflight spins the motors up for a thrust that no
+longer comes: a 5" cruising at 14000 rpm whose props broke went to 31000 rpm
+in the air, and with the square of the rpm its sound rose by 15 to 18 dB, to
+peaks at full scale.
+
+Now the blades' sound (their beat and their hiss; every tone and the noise
+of a measured voice) goes with what is left of them: a broken prop has
+blades of half the length. Sound power goes with the 5th power of the tip
+speed and with the blade's length, so the amplitude with the length cubed:
+-18 dB at the same rpm. Torn edges hiss more by half (`kTornHiss`), the
+wobble stays, and the motor's whine stays as it was. Half the length, and
+the half more hiss, are assumptions. The damage glides like the rpm, so a
+prop that breaks doesn't click. Whole props sound as before.
+
+Measured with the props broken in cruise, against the half second before:
+Freestyler 5" +0.5 dB, a 5" at 31000 rpm -2.3 dB, the Air65 II -11.8 dB.
+`fpv_synth_tests` holds both voices to it.
+
 ### D104. The game's extra link loss (`fpv_drone_set_link_loss`)
 
 A game that wants the links to fade at the edge of its world (On Spot: past

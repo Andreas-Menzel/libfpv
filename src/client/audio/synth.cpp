@@ -58,6 +58,20 @@ constexpr float kWindGain = 0.333f;
 constexpr float kWindHighPass = 25.0f;  // Hz, below it a mic hears nothing
 constexpr float kBuffetHz = 5.0f;       // how fast the level wanders (the recordings: 5-11 Hz)
 
+// A damaged prop (D108): what is left of its blades, down to half their
+// length when it is broken, and what they sound like at the same rpm. The
+// sound power goes with the tip speed's 5th power and the blade's length,
+// so the amplitude with the length's 3rd: -18 dB for the stubs. Without it a
+// broken prop, which Betaflight spins up to full rpm for a thrust that never
+// comes, was as loud as a whole one on a punch.
+constexpr float kBrokenBlade = 0.5f;
+constexpr float kTornHiss = 0.5f;  // torn edges hiss more than clean ones, by this share
+
+float bladesLeft(float damage) {
+    const float length = 1.0f - (1.0f - kBrokenBlade) * std::clamp(damage, 0.0f, 1.0f);
+    return length * length * length;
+}
+
 float onePole(float cutoff, uint32_t rate) {
     return 1.0f - std::exp(-(float)kTwoPi * std::min(cutoff, rate * 0.45f) / rate);
 }
@@ -232,7 +246,7 @@ uint32_t AudioSynth::read(float *out, uint32_t frames) {
     for (int m = 0; m < 4; m++) {
         cur.rpm[m] += (target.rpm[m] - cur.rpm[m]) * glide;
         cur.load[m] += (target.load[m] - cur.load[m]) * glide;
-        cur.damage[m] = target.damage[m];
+        cur.damage[m] += (target.damage[m] - cur.damage[m]) * glide;
         cur.pan[m] = target.pan[m];
     }
     cur.maxRpm = target.maxRpm;
@@ -345,15 +359,15 @@ uint32_t AudioSynth::read(float *out, uint32_t frames) {
                 float x = std::fabs(p.rpm[m]) / voice.rpm;
                 if (x < 0.01f) continue;
                 float lx = std::log(x);
+                const float blades = bladesLeft(p.damage[m]);
                 for (int i = 0; i < voice.tones; i++) {
                     const MotorSound::Tone &o = voice.tone[i];
                     // the level is the rms of four motors: a peak of sqrt(2) / 2 of it each
-                    tones[m][o.order] += 0.70710678f * voice.gain *
+                    tones[m][o.order] += 0.70710678f * voice.gain * blades *
                                          std::exp(0.11512925f * o.level + grow(o.rpmPower, lx)) *
                                          std::sqrt(1 - o.axial + o.axial * c2);
                 }
-                // a damaged prop hisses more
-                float n = std::exp(grow(voice.noiseRpmPower, lx)) * (1 + 1.5f * cur.damage[m]);
+                float n = std::exp(grow(voice.noiseRpmPower, lx)) * (1 + kTornHiss * p.damage[m]) * blades;
                 power += 0.25f * n * n;
             }
             hiss = voice.gain * std::sqrt(power * (1 - voice.noiseAxial + voice.noiseAxial * c2));
@@ -375,6 +389,12 @@ uint32_t AudioSynth::read(float *out, uint32_t frames) {
         }
     }
 
+    float bladeFrom[4], bladeTo[4];
+    for (int m = 0; m < 4; m++) {
+        bladeFrom[m] = bladesLeft(from.damage[m]);
+        bladeTo[m] = bladesLeft(cur.damage[m]);
+    }
+
     for (uint32_t f = 0; f < frames; f++) {
         float t = frames > 1 ? (float)f / (frames - 1) : 1.0f;
         float left = 0, right = 0;
@@ -393,7 +413,7 @@ uint32_t AudioSynth::read(float *out, uint32_t frames) {
                     sPrev = sK;
                     sK = next;
                 }
-                float dmg = cur.damage[m];
+                float dmg = from.damage[m] + (cur.damage[m] - from.damage[m]) * t;
                 if (dmg > 0) s *= 1.0f + dmg * 0.6f * std::sin(x);
                 float pan = std::clamp(cur.pan[m], -1.0f, 1.0f);
                 left += s * (1.0f - 0.3f * pan);
@@ -446,10 +466,13 @@ uint32_t AudioSynth::read(float *out, uint32_t frames) {
             float a = std::min(0.9f, kTwoPiF * bpf * 2.0f * dtf);
             m_noiseLp[m] += (white - m_noiseLp[m]) * a;
 
-            float dmg = cur.damage[m];
+            float dmg = from.damage[m] + (cur.damage[m] - from.damage[m]) * t;
+            float blades = bladeFrom[m] + (bladeTo[m] - bladeFrom[m]) * t;
             float wobble = dmg > 0 ? 1.0f + dmg * 0.6f * std::sin(kTwoPiF * m_wobble[m]) : 1.0f;
             float amp = spin * spin * (0.35f + 0.65f * load);
-            float s = (buzz * 0.55f + whine * 0.08f * (0.3f + load) + m_noiseLp[m] * (0.6f + dmg * 1.5f)) * amp * wobble;
+            // the motor's whine stays, the blades' sound goes with them
+            float s = ((buzz * 0.55f + m_noiseLp[m] * 0.6f * (1.0f + kTornHiss * dmg)) * blades + whine * 0.08f * (0.3f + load)) *
+                      amp * wobble;
             // onboard the ear is the drone's own camera, between the motors:
             // a slight width, so one motor's damage is heard on its side,
             // but the drone stays centred (wider, the arms' rpm differences

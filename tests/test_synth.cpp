@@ -564,9 +564,61 @@ static void testFarEcho() {
     CHECK(std::fabs(db(after, before)) < 3.0, "the echo is back after the jump (%.1f dB)", db(after, before));
 }
 
+// Broken props (D108): one is quieter than a whole one at the same rpm, and
+// even spun up to full rpm, as Betaflight does for want of thrust, not far
+// above the whole props at cruise (it was 22 dB). The motor under it is still heard, and
+// a prop that breaks doesn't click. Both voices: the generic and a measured one.
+static void testBrokenProps() {
+    const uint32_t rate = 48000, block = 480;
+    MotorSound tuned;
+    tuned.gain = 0.1f, tuned.rpm = 15000;
+    tuned.tones = 2, tuned.bands = 1;
+    tuned.tone[0].order = 1, tuned.tone[0].level = -6;
+    tuned.tone[1].order = 3, tuned.tone[1].level = 0;
+    tuned.band[0].hz = 3000, tuned.band[0].level = -40;
+    for (bool measured : {false, true}) {
+        // `after`: the damage from 0.5 s on
+        auto render = [&](float rpm, float load, float before, float after) {
+            AudioSynth synth;
+            synth.configure(rate, 2);
+            synth.setVolume(1.0f, 1.0f, 1.0f);
+            AudioParams p;
+            p.maxRpm = 33000;
+            if (measured) p.sound = tuned;
+            // apart, so their phases don't add up by chance
+            for (int m = 0; m < 4; m++) p.rpm[m] = rpm * (1 + 0.013f * m), p.load[m] = load, p.damage[m] = before;
+            synth.setParams(p);
+            std::vector<float> out, buf(block * 2);
+            for (int b = 0; b < 250; b++) {
+                if (b == 50) {
+                    for (float &d : p.damage) d = after;
+                    synth.setParams(p);
+                }
+                synth.read(buf.data(), block);
+                out.insert(out.end(), buf.begin(), buf.end());
+            }
+            return out;
+        };
+        auto settled = [&](const std::vector<float> &v) { return rms({v.begin() + 100 * block * 2, v.end()}, 0); };
+        double cruise = settled(render(13000, 0.2f, 0, 0)), punch = settled(render(31000, 0.8f, 0, 0));
+        double chipped = settled(render(31000, 0.8f, 0, 0.3f)), broken = settled(render(31000, 0.8f, 0, 1));
+        std::printf("broken props (%s): against whole ones at the same 31000 rpm %+.1f dB (chipped %+.1f dB), "
+                    "against cruise %+.1f dB\n",
+                    measured ? "measured" : "generic", db(broken, punch), db(chipped, punch), db(broken, cruise));
+        CHECK(db(chipped, punch) < 0.5, "a chipped prop is no louder (%+.1f dB)", db(chipped, punch));
+        CHECK(db(broken, punch) < -12, "a broken one is much quieter (%+.1f dB)", db(broken, punch));
+        CHECK(broken > punch * 0.03, "but the motor is still heard (%+.1f dB)", db(broken, punch));
+        CHECK(db(broken, cruise) < 8, "at full rpm not far above whole ones at cruise (%+.1f dB)", db(broken, cruise));
+        std::vector<float> breaks = render(31000, 0.8f, 0, 1);
+        double steady = maxStep(breaks, 20 * block, 49 * block), moving = maxStep(breaks, 49 * block, 60 * block);
+        CHECK(moving < steady * 1.2, "breaking doesn't click (%.4f vs %.4f)", moving, steady);
+    }
+}
+
 int main() {
     testKnock();
     testSnap();
+    testBrokenProps();
     testMeasuredSound();
     testEars();
     testFarEcho();
