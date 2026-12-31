@@ -469,7 +469,9 @@ uint32_t AudioSynth::read(float *out, uint32_t frames) {
             float dmg = from.damage[m] + (cur.damage[m] - from.damage[m]) * t;
             float blades = bladeFrom[m] + (bladeTo[m] - bladeFrom[m]) * t;
             float wobble = dmg > 0 ? 1.0f + dmg * 0.6f * std::sin(kTwoPiF * m_wobble[m]) : 1.0f;
-            float amp = spin * spin * (0.35f + 0.65f * load);
+            // the load is the motor's current: what spins a broken prop up
+            // isn't load on blades it no longer has
+            float amp = spin * spin * (0.35f + 0.65f * load * blades);
             // the motor's whine stays, the blades' sound goes with them
             float s = ((buzz * 0.55f + m_noiseLp[m] * 0.6f * (1.0f + kTornHiss * dmg)) * blades + whine * 0.08f * (0.3f + load)) *
                       amp * wobble;

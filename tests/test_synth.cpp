@@ -565,8 +565,9 @@ static void testFarEcho() {
 }
 
 // Broken props (D108): one is quieter than a whole one at the same rpm, and
-// even spun up to full rpm, as Betaflight does for want of thrust, not far
-// above the whole props at cruise (it was 22 dB). The motor under it is still heard, and
+// even spun up to full rpm at a high current, as Betaflight does for want of
+// thrust, no louder than the whole props at cruise (it was 22 dB, and 6 dB while
+// that current counted as load on the blades). The motor under it is still heard, and
 // a prop that breaks doesn't click. Both voices: the generic and a measured one.
 static void testBrokenProps() {
     const uint32_t rate = 48000, block = 480;
@@ -608,7 +609,7 @@ static void testBrokenProps() {
         CHECK(db(chipped, punch) < 0.5, "a chipped prop is no louder (%+.1f dB)", db(chipped, punch));
         CHECK(db(broken, punch) < -12, "a broken one is much quieter (%+.1f dB)", db(broken, punch));
         CHECK(broken > punch * 0.03, "but the motor is still heard (%+.1f dB)", db(broken, punch));
-        CHECK(db(broken, cruise) < 8, "at full rpm not far above whole ones at cruise (%+.1f dB)", db(broken, cruise));
+        CHECK(db(broken, cruise) < 3, "at full rpm and current no louder than whole ones at cruise (%+.1f dB)", db(broken, cruise));
         std::vector<float> breaks = render(31000, 0.8f, 0, 1);
         double steady = maxStep(breaks, 20 * block, 49 * block), moving = maxStep(breaks, 49 * block, 60 * block);
         CHECK(moving < steady * 1.2, "breaking doesn't click (%.4f vs %.4f)", moving, steady);

@@ -1800,13 +1800,23 @@ of a measured voice) goes with what is left of them: a broken prop has
 blades of half the length. Sound power goes with the 5th power of the tip
 speed and with the blade's length, so the amplitude with the length cubed:
 -18 dB at the same rpm. Torn edges hiss more by half (`kTornHiss`), the
-wobble stays, and the motor's whine stays as it was. Half the length, and
+wobble stays, and the motor's whine is not cut with them. Half the length, and
 the half more hiss, are assumptions. The damage glides like the rpm, so a
 prop that breaks doesn't click. Whole props sound as before.
 
-Measured with the props broken in cruise, against the half second before:
-Freestyler 5" +0.5 dB, a 5" at 31000 rpm -2.3 dB, the Air65 II -11.8 dB.
-`fpv_synth_tests` holds both voices to it.
+The generic voice gets louder with the motor's current, taken as load on the
+blades. The motors that spin broken props up draw a lot (28 A each on the
+Freestyler 5", 2.5 A in cruise), so its load goes with what is left of the
+blades too. Without that the Freestyler was still 4 to 8 dB louder. The load
+scales the whole voice, so the motor's whine under a broken prop is quieter
+as well (6 dB at 28 A), but still heard.
+
+Measured with the props broken in cruise, against the 0.6 s before, motors
+running for the 0.6 s after, 12 flights each: Freestyler 5" -2.9 to +1.7 dB,
+a 5" at 31000 rpm -7.7 to -5.6 dB, the Air65 II -8.0 to -6.9 dB. Measure it
+with `runaway_takeoff_prevention = OFF`: Betaflight may take the spin for a
+runaway takeoff and cut the motors within 0.2 s, and the silence after that
+hides how loud they were. `fpv_synth_tests` holds both voices to it.
 
 ### D104. The game's extra link loss (`fpv_drone_set_link_loss`)
 
