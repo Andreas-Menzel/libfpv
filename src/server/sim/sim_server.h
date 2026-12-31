@@ -64,6 +64,8 @@ public:
 
     void worldSetMaterial(uint8_t id, const Material &m) override;
     void worldLoadStatic(const std::vector<Triangle> &tris) override;
+    void worldRemoveBreakable(Vec3 from, Vec3 to, float radius) override;
+    void worldRestoreBreakable() override;
     void worldCreateObject(uint32_t id, const std::vector<Triangle> &localTris, const RigidTransform &t,
                            double simTime) override;
     void worldMoveObject(uint32_t id, const RigidTransform &t, double simTime, double lead, double leadAlt) override;

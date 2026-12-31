@@ -3,9 +3,18 @@
 #include "world/collision.h"
 
 #include <algorithm>
+#include <iterator>
 #include <limits>
 
 namespace fpv {
+
+// (by the edge's own length: the differences of dot products it could be had
+// from cancel to 0 / 0 on a twig's edge of half a millimetre)
+static Vec3 closestPointOnLine(Vec3 p, Vec3 a, Vec3 b) {
+    Vec3 ab = b - a;
+    float len2 = length2(ab);
+    return len2 > 0 ? a + ab * std::clamp(dot(p - a, ab) / len2, 0.0f, 1.0f) : a;
+}
 
 Vec3 closestPointOnTriangle(Vec3 p, Vec3 a, Vec3 b, Vec3 c) {
     Vec3 ab = b - a, ac = c - a, ap = p - a;
@@ -15,15 +24,24 @@ Vec3 closestPointOnTriangle(Vec3 p, Vec3 a, Vec3 b, Vec3 c) {
     float d3 = dot(ab, bp), d4 = dot(ac, bp);
     if (d3 >= 0 && d4 <= d3) return b;
     float vc = d1 * d4 - d3 * d2;
-    if (vc <= 0 && d1 >= 0 && d3 <= 0) return a + ab * (d1 / (d1 - d3));
+    if (vc <= 0 && d1 >= 0 && d3 <= 0) return closestPointOnLine(p, a, b);
     Vec3 cp = p - c;
     float d5 = dot(ab, cp), d6 = dot(ac, cp);
     if (d6 >= 0 && d5 <= d6) return c;
     float vb = d5 * d2 - d1 * d6;
-    if (vb <= 0 && d2 >= 0 && d6 <= 0) return a + ac * (d2 / (d2 - d6));
+    if (vb <= 0 && d2 >= 0 && d6 <= 0) return closestPointOnLine(p, a, c);
     float va = d3 * d6 - d5 * d4;
     if (va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0)
-        return b + (c - b) * ((d4 - d3) / ((d4 - d3) + (d5 - d6)));
+        return closestPointOnLine(p, b, c);
+    // A sliver (the side of a twig, metres long and a millimetre wide): the
+    // sums above cancel out in floats, down to 0 / 0. Its edges are all of it.
+    float longest = std::max({length2(ab), length2(ac), length2(c - b)});
+    if (length2(cross(ab, ac)) < 1e-5f * longest * longest) {
+        Vec3 best = closestPointOnLine(p, a, b);
+        for (Vec3 q : {closestPointOnLine(p, b, c), closestPointOnLine(p, c, a)})
+            if (length2(q - p) < length2(best - p)) best = q;
+        return best;
+    }
     float denom = 1.0f / (va + vb + vc);
     return a + ab * (vb * denom) + ac * (vc * denom);
 }
@@ -155,6 +173,49 @@ bool TriangleBVH::raycast(Vec3 o, Vec3 d, float maxDist, float &outT, Vec3 &outN
     return true;
 }
 
+bool triangleInDisc(Vec3 a, Vec3 b, Vec3 c, Vec3 centre, Vec3 axis, float radius, float halfThickness, Vec3 &at) {
+    // the triangle clipped to the disc's thickness: at most five corners
+    Vec3 poly[8] = {a - centre, b - centre, c - centre}, cut[8];
+    int n = 3;
+    for (float side : {1.0f, -1.0f}) {
+        int m = 0;
+        for (int i = 0; i < n; i++) {
+            Vec3 p = poly[i], q = poly[(i + 1) % n];
+            float dp = halfThickness - side * dot(p, axis), dq = halfThickness - side * dot(q, axis);
+            if (dp >= 0) cut[m++] = p;
+            if ((dp > 0 && dq < 0) || (dp < 0 && dq > 0)) cut[m++] = p + (q - p) * (dp / (dp - dq));
+        }
+        n = m;
+        std::copy(cut, cut + n, poly);
+        if (n == 0) return false;
+    }
+    // seen along the axis: the point of that polygon nearest to it. Its edges,
+    // and the axis itself where the polygon covers it (a thin twig standing
+    // along the axis is no more than a line from there: its area is no help)
+    for (int i = 0; i < n; i++) poly[i] -= axis * dot(poly[i], axis);
+    float best = radius * radius;
+    bool any = false, left = true, right = true;
+    float area = 0;
+    for (int i = 0; i < n; i++) {
+        Vec3 p = poly[i], e = poly[(i + 1) % n] - p;
+        float turn = dot(cross(p, e), axis), len2 = length2(e);
+        area += turn;
+        left = left && turn >= 0;
+        right = right && turn <= 0;
+        Vec3 q = len2 > 0 ? p + e * std::clamp(-dot(p, e) / len2, 0.0f, 1.0f) : p;
+        float d2 = length2(q);
+        if (!(d2 < best)) continue;
+        best = d2;
+        at = centre + q;
+        any = true;
+    }
+    if ((left || right) && std::fabs(area) > 1e-9f) {
+        at = centre;
+        any = true;
+    }
+    return any;
+}
+
 // --- World ---------------------------------------------------------------
 
 CollisionWorld::CollisionWorld() {}
@@ -162,12 +223,15 @@ CollisionWorld::CollisionWorld() {}
 void CollisionWorld::setMaterial(uint8_t id, const Material &m) {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_materials[id] = m;
+    m_anyBreakable = std::any_of(std::begin(m_materials), std::end(m_materials),
+                                 [](const Material &k) { return (k.flags & kMatBreakable) != 0; });
 }
 
 void CollisionWorld::loadStatic(std::vector<Triangle> tris) {
     auto bvh = std::make_shared<TriangleBVH>();
     bvh->build(std::move(tris));  // outside the lock: can take a while
     std::lock_guard<std::mutex> lock(m_mutex);
+    m_gone.clear();
     m_static = bvh->empty() ? nullptr : bvh;
 }
 
@@ -538,6 +602,7 @@ void CollisionWorld::gatherStatic(Vec3 lo, Vec3 hi, std::vector<StaticCandidate>
     // the tree's leaves come in the same order as for any smaller box in this
     // one: each sphere's list below is in the order its own walk had
     m_static->queryAabb(lo, hi, [&](const Triangle &t) {
+        if (m_materials[t.material].flags & kMatBreakable) return;
         StaticCandidate c{&t,
                           {std::min({t.a.x, t.b.x, t.c.x}), std::min({t.a.y, t.b.y, t.c.y}), std::min({t.a.z, t.b.z, t.c.z})},
                           {std::max({t.a.x, t.b.x, t.c.x}), std::max({t.a.y, t.b.y, t.c.y}), std::max({t.a.z, t.b.z, t.c.z})},
@@ -564,6 +629,57 @@ void CollisionWorld::gatherObjects(Vec3 lo, Vec3 hi, double simTime, std::vector
     }
 }
 
+uint32_t CollisionWorld::removeBreakable(Vec3 from, Vec3 to, float radius) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (!m_static || !m_anyBreakable) return 0;
+    Vec3 r{radius, radius, radius};
+    size_t before = m_gone.size();
+    Vec3 way = to - from;
+    float len2 = length2(way);
+    m_static->queryAabb(vmin(from, to) - r, vmax(from, to) + r, [&](const Triangle &t) {
+        if (t.gone || !(m_materials[t.material].flags & kMatBreakable)) return;
+        Vec3 centre = (t.a + t.b + t.c) / 3.0f - from;
+        float along = len2 > 0 ? std::clamp(dot(centre, way) / len2, 0.0f, 1.0f) : 0.0f;
+        if (length2(centre - way * along) > radius * radius) return;
+        // the tree is this world's own; only the mark changes
+        Triangle &own = const_cast<Triangle &>(t);
+        own.gone = true;
+        m_gone.push_back(&own);
+    });
+    return (uint32_t)(m_gone.size() - before);
+}
+
+void CollisionWorld::restoreBreakable() {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    for (Triangle *t : m_gone) t->gone = false;
+    m_gone.clear();
+}
+
+void CollisionWorld::gatherBreakable(Vec3 lo, Vec3 hi, double simTime, std::vector<BreakableTriangle> &out) const {
+    out.clear();
+    if (!m_anyBreakable) return;
+    if (m_static)
+        m_static->queryAabb(lo, hi, [&](const Triangle &t) {
+            if ((m_materials[t.material].flags & kMatBreakable) && !t.gone)
+                out.push_back({t.a, t.b, t.c, Vec3{}, t.material, 0});
+        });
+    Vec3 centre = (lo + hi) * 0.5f;
+    float reach = length(hi - lo) * 0.5f;
+    Vec3 rr{reach, reach, reach};
+    for (auto &kv : m_objects) {
+        const Object &o = *kv.second;
+        ObjectMotion om = objectMotion(o, simTime);
+        if (length(centre - om.pose.pos) > o.boundRadius + reach) continue;
+        Vec3 lc = rotate(conj(om.pose.rot), centre - om.pose.pos);
+        o.bvh.queryAabb(lc - rr, lc + rr, [&](const Triangle &t) {
+            if (!(m_materials[t.material].flags & kMatBreakable)) return;
+            Vec3 a = rotate(om.pose.rot, t.a), b = rotate(om.pose.rot, t.b), c = rotate(om.pose.rot, t.c);
+            out.push_back({om.pose.pos + a, om.pose.pos + b, om.pose.pos + c,
+                           om.linVel + cross(om.angVel, (a + b + c) / 3.0f), t.material, kv.first});
+        });
+    }
+}
+
 size_t CollisionWorld::sphereContacts(Vec3 c, float r, double simTime, std::vector<Contact> &out) const {
     return sphereContacts(c, r, simTime, nullptr, nullptr, out);
 }
@@ -583,7 +699,7 @@ size_t CollisionWorld::sphereContacts(Vec3 c, float r, double simTime, const std
     size_t before = out.size();
     auto addTri = [&](const Triangle &t, Vec3 centre, const auto &toWorldPoint, const auto &toWorldDir,
                       const auto &velAt, Vec3 angVel, uint32_t objectId) {
-        if (m_materials[t.material].flags & kMatNoCollision) return;
+        if (m_materials[t.material].flags & (kMatNoCollision | kMatBreakable)) return;
         Vec3 q = closestPointOnTriangle(centre, t.a, t.b, t.c);
         Vec3 d = centre - q;
         float dist2 = length2(d);
@@ -648,7 +764,7 @@ size_t CollisionWorld::sphereContacts(Vec3 c, float r, double simTime, const std
         Vec3 onPlane = c - p.normal * h;
         if (length2(onPlane - p.point) > 0.75f * 0.75f) continue;
         if (!p.standsAt(onPlane)) continue;
-        if (m_materials[p.material].flags & kMatNoCollision) continue;
+        if (m_materials[p.material].flags & (kMatNoCollision | kMatBreakable)) continue;
         Contact ct = p;
         ct.point = onPlane;
         ct.depth = r - h;
@@ -661,7 +777,8 @@ size_t CollisionWorld::sphereContacts(Vec3 c, float r, double simTime, const std
 // Caller must hold mutex().
 bool CollisionWorld::raycast(Vec3 o, Vec3 d, float maxDist, double simTime, float &outT, Vec3 &outN,
                              uint8_t &outMat, uint32_t &outObj, bool forVideo, uint32_t alsoSkip) const {
-    uint32_t skip = (forVideo ? kMatTransparentToVideo : kMatNoCollision) | alsoSkip;
+    // a twig is no wall and no ground (D107)
+    uint32_t skip = (forVideo ? kMatTransparentToVideo : kMatNoCollision) | kMatBreakable | alsoSkip;
     bool any = false;
     float best = maxDist;
     if (m_static) {
@@ -699,7 +816,7 @@ bool CollisionWorld::raycast(Vec3 o, Vec3 d, float maxDist, double simTime, floa
         for (const Contact &p0 : m_proxyPlanes) {
             Contact p;
             if (!proxyPlaneAt(p0, simTime, p)) continue;
-            if (m_materials[p.material].flags & alsoSkip) continue;
+            if (m_materials[p.material].flags & (alsoSkip | kMatBreakable)) continue;
             float denom = dot(d, p.normal);
             if (denom >= -1e-6f) continue;
             float t = dot(p.point - o, p.normal) / denom;

@@ -2216,6 +2216,248 @@ void testWallCrashBreaksProps() {
     s.destroy();
 }
 
+// Twigs (FPV_MATERIAL_BREAKABLE, D107) against the same stick as a branch
+// that stands: a 5" cruising level at 2 m, held there by height and speed,
+// flies its front right prop through an upright twig.
+std::vector<float> *g_twigSound = nullptr;  // the flight's sound, 48 kHz stereo, when someone listens
+
+struct TwigRun {
+    float hit = 0;         // m/s, the drone's speed at the first impact
+    int impacts = 0;       // frames that report one
+    float damage = 0;      // the worst prop's, 0..1
+    float rpmDip = 1;      // the lowest rpm of the hit motor in the 100 ms after, against before
+    float slower = 0;      // m/s lost 100 ms after the hit
+    float rate = 0;        // deg/s, the hardest turn in the second after
+    float tilt = 0;        // deg, the most it leant away from its attitude at the hit, in that second
+    float drop = 0;        // m, the most it sank in the two seconds after
+    float passed = 0;      // m, how far behind the twig it was a second later
+    bool flying = false;   // two seconds after: still up, armed, nothing broken
+    int broke = 0;         // twigs that gave way (fpv_breakable_take_broken)
+};
+
+// `twigs`: distances ahead of the first one at which one stands, all of `diameter` m
+TwigRun flyThroughTwigs(const Host &h, float speed, float diameter, bool breakable, const std::vector<float> &twigs = {0},
+                        bool damage = true, float across = 0.11f, const char *preset = "freestyler-5") {
+    fpv_material mat{0.2f, 0.6f, breakable ? (uint32_t)FPV_MATERIAL_BREAKABLE : 0u};
+    CHECK(fpv_material_set(9, &mat) == FPV_OK, "material");
+    if (breakable) CHECK(fpv_material_set_thickness(9, diameter * h.upm) == FPV_OK, "thickness: %s", fpv_last_error());
+    loadWorld(makeLevel(h, 400, 0));
+    const uint32_t options = fpv_sim_get_options();
+    if (!damage) fpv_sim_set_options(options | FPV_SIM_NO_DAMAGE);
+
+    TwigRun out;
+    Session s;
+    float p[3];
+    h.pos(0, 0, 0, p);
+    s.spawn(p, preset);
+    s.rc.ch[5] = 1;  // ANGLE
+    s.arm();
+    float lift = -0.4f;  // the height controller's integral, on the throttle
+    float push = 0;      // and the speed's, on the pitch stick
+    float want = 0;
+    auto fly = [&](float) {
+        float up = h.up(s.f.position), vy = h.up(s.f.velocity), vf = h.fwd(s.f.velocity);
+        lift = std::clamp(lift + 0.01f * 0.5f * (2.0f - up), -0.9f, 0.6f);
+        s.rc.ch[2] = std::clamp(lift + 0.5f * (2.0f - up) - 0.35f * vy, -0.95f, 1.0f);
+        push = std::clamp(push + 0.01f * 0.1f * (want - vf), -0.9f, 0.9f);
+        s.rc.ch[1] = std::clamp(push + 0.12f * (want - vf), -1.0f, 1.0f);
+        s.rc.ch[0] = std::clamp(-0.3f * h.right(s.f.velocity) - 0.4f * h.right(s.f.position), -0.5f, 0.5f);
+        s.rc.ch[3] = 0;
+    };
+    s.run(4.0f, fly);
+    want = speed;
+    s.run(6.0f, fly);
+    // the twigs, 5 m ahead of where it is now, `across` m to the right: at 0.11,
+    // through the outer half of the front right prop's disc
+    const float first = h.fwd(s.f.position) + 5.0f, side = h.right(s.f.position) + across;
+    World w = makeLevel(h, 400, 0);
+    std::vector<uint8_t> mats(w.idx.size() / 3, 0);
+    for (float ahead : twigs)
+        for (int k = 0; k < 6; k++) {
+            float a0 = 6.2831853f * k / 6, a1 = 6.2831853f * (k + 1) / 6, r = 0.5f * diameter;
+            float a[3], b[3], c[3], d[3];
+            h.pos(side + r * std::cos(a0), 0, first + ahead + r * std::sin(a0), a);
+            h.pos(side + r * std::cos(a1), 0, first + ahead + r * std::sin(a1), b);
+            h.pos(side + r * std::cos(a1), 5, first + ahead + r * std::sin(a1), c);
+            h.pos(side + r * std::cos(a0), 5, first + ahead + r * std::sin(a0), d);
+            w.quad(a, b, c, d);
+        }
+    mats.resize(w.idx.size() / 3, 9);
+    fpv_mesh m = w.mesh();
+    m.materials = mats.data();
+    CHECK(fpv_static_surfaces_load(&m, 1) == FPV_OK, "load");
+
+    fpv_broken gone[8];
+    while (fpv_breakable_take_broken(gone, 8)) {}
+    int hitAt = -1;
+    float rpm0 = 0, rpmLow = 1e9f, speed0 = 0, up0 = 0, upLow = 1e9f;
+    float q0[4] = {0, 0, 0, 1};
+    int motor = 0;
+    const int last = (int)((5.0f / speed + 3.0f + twigs.back() / speed) * 100);
+    int after = -1;
+    for (int i = 0; i < last && (after < 200 || i < last - 150); i++) {
+        float was[4];
+        for (int k = 0; k < 4; k++) was[k] = s.f.motors[k].rpm;
+        float speedWas = h.fwd(s.f.velocity);
+        s.run(0.01f, fly);
+        if (g_twigSound) {
+            size_t at = g_twigSound->size();
+            g_twigSound->resize(at + 960);
+            fpv_audio_read(g_twigSound->data() + at, 480);
+        }
+        if (s.f.impact_count) out.impacts++;
+        for (uint32_t k = fpv_breakable_take_broken(gone, 8); k > 0; k--) {
+            out.broke++;
+            CHECK(gone[k - 1].material == 9 && gone[k - 1].object_id == 0 && std::fabs(h.right(gone[k - 1].position) - side) < 0.05f,
+                  "what broke, and where (%.2f m)", h.right(gone[k - 1].position) - side);
+        }
+        if (hitAt < 0 && s.f.impact_count) {
+            hitAt = i;
+            for (int k = 0; k < 4; k++)
+                if (s.f.motors[k].rpm - was[k] < s.f.motors[motor].rpm - was[motor]) motor = k;
+            rpm0 = was[motor];
+            speed0 = speedWas;
+            up0 = upLow = h.up(s.f.position);
+            std::memcpy(q0, s.f.rotation, sizeof q0);
+            out.hit = speedWas;
+        }
+        if (hitAt < 0) continue;
+        after = i - hitAt;
+        upLow = std::min(upLow, h.up(s.f.position));
+        if (after <= 10) rpmLow = std::min(rpmLow, s.f.motors[motor].rpm);
+        if (after == 10) out.slower = speed0 - h.fwd(s.f.velocity);
+        if (after <= 100) {
+            const float *g = s.f.angular_velocity, *q = s.f.rotation;
+            out.rate = std::max(out.rate, std::sqrt(g[0] * g[0] + g[1] * g[1] + g[2] * g[2]) * 57.29578f);
+            float dotq = std::fabs(q[0] * q0[0] + q[1] * q0[1] + q[2] * q0[2] + q[3] * q0[3]);
+            out.tilt = std::max(out.tilt, 2 * 57.29578f * std::acos(std::min(1.0f, dotq)));
+        }
+        if (after == 100) out.passed = h.fwd(s.f.position) - first;
+    }
+    out.rpmDip = rpm0 > 0 ? rpmLow / rpm0 : 0;
+    out.drop = up0 - upLow;
+    bool broken = false;
+    for (auto &mo : s.f.motors) {
+        out.damage = std::max(out.damage, mo.prop_damage);
+        if (mo.flags & (FPV_MOTOR_PROP_BROKEN | FPV_MOTOR_BURNED_OUT)) broken = true;
+    }
+    out.flying = s.armed() && !broken && h.up(s.f.position) > 0.8f && !(s.f.flags & FPV_DRONE_ON_GROUND);
+    s.destroy();
+    fpv_sim_set_options(options);
+    fpv_material def{0.2f, 0.55f, 0};
+    fpv_material_set(9, &def);
+    return out;
+}
+
+void printTwigRun(const char *what, float speed, float diameter, const TwigRun &r) {
+    std::printf("    %-9s %4.1f mm at %4.1f m/s: damage %.2f, rpm down to %3.0f %%, %+5.1f m/s, turn %4.0f deg/s, tilt %3.0f deg, "
+                "sank %.2f m, %+6.1f m past, %s\n",
+                what, diameter * 1000, r.hit > 0 ? r.hit : speed, r.damage, r.rpmDip * 100, -r.slower, r.rate, r.tilt, r.drop,
+                r.passed, r.flying ? "flies on" : "down");
+}
+
+void testTwigs() {
+    Host h(fpv_coords_preset(FPV_COORDS_Y_UP_RIGHT_HANDED, 1));
+    // one twig: the blade is chipped, the motor dips, the drone flies on
+    for (float speed : {5.0f, 10.0f, 15.0f}) {
+        float lastDamage = 0;
+        for (float d : {0.003f, 0.006f, 0.010f}) {
+            TwigRun solid = flyThroughTwigs(h, speed, d, false);
+            TwigRun r = flyThroughTwigs(h, speed, d, true);
+            printTwigRun("solid", speed, d, solid);
+            printTwigRun("breakable", speed, d, r);
+            CHECK(r.impacts > 0 && r.broke >= 1 && solid.broke == 0, "the twig is reported, and that it broke (%d)", r.broke);
+            CHECK(r.damage > lastDamage && r.damage < 0.6f, "part of the prop is gone, more for a thicker twig (%.2f)", r.damage);
+            CHECK(r.rpmDip < 0.995f && r.rpmDip > 0.5f, "its motor dips and goes on (%.0f %%)", r.rpmDip * 100);
+            CHECK(r.flying && r.passed > 0.8f * speed && r.slower < 1.0f, "it flies on (%.1f m past, %.1f m/s lost)", r.passed,
+                  r.slower);
+            CHECK(r.rate > 3 && r.tilt < 25 && r.drop < 0.6f, "with a jerk, no more (%.0f deg/s, %.0f deg, %.2f m)", r.rate,
+                  r.tilt, r.drop);
+            CHECK(solid.tilt > 25 && solid.rate > 500, "where a stick that stands throws it down (%.0f deg, %.0f deg/s)",
+                  solid.tilt, solid.rate);
+            lastDamage = r.damage;
+        }
+    }
+    // hits add up: four 10 mm twigs break the prop, two don't
+    TwigRun two = flyThroughTwigs(h, 5, 0.010f, true, {0, 1.5f});
+    TwigRun many = flyThroughTwigs(h, 5, 0.010f, true, {0, 1.5f, 3.0f, 4.5f});
+    printTwigRun("two", 5, 0.010f, two);
+    printTwigRun("four", 5, 0.010f, many);
+    CHECK(two.damage > 0.5f && two.damage < 1, "two hits add up (%.2f)", two.damage);
+    CHECK(many.damage >= 0.99f && !many.flying, "four break it (%.2f)", many.damage);
+    // a branch still stops the drone, and so the prop does with one too thick to cut
+    TwigRun branch = flyThroughTwigs(h, 10, 0.060f, false);
+    TwigRun thick = flyThroughTwigs(h, 10, 0.030f, true);
+    printTwigRun("branch", 10, 0.060f, branch);
+    printTwigRun("breakable", 10, 0.030f, thick);
+    CHECK(branch.slower > 2 && branch.damage > 0.05f, "a branch stops it (%.1f m/s lost)", branch.slower);
+    CHECK(thick.rpmDip < 0.05f && thick.damage > 0.6f, "a 30 mm one stops the prop and wrecks it (%.0f %%, %.2f)",
+          thick.rpmDip * 100, thick.damage);
+    // the frame snaps one between the props: no prop takes harm
+    TwigRun frame = flyThroughTwigs(h, 10, 0.006f, true, {0}, true, 0);
+    printTwigRun("frame", 10, 0.006f, frame);
+    CHECK(frame.impacts > 0 && frame.damage == 0 && frame.slower < 1 && frame.flying, "the frame snaps it (%d, %.2f, %.1f m/s)",
+          frame.impacts, frame.damage, frame.slower);
+    // without damage the motor dips just the same
+    TwigRun whole = flyThroughTwigs(h, 10, 0.010f, true, {0}, false);
+    printTwigRun("no damage", 10, 0.010f, whole);
+    CHECK(whole.damage == 0 && whole.rpmDip < 0.95f && whole.flying, "damage off: no chip (%.2f)", whole.damage);
+
+    // it takes a drone of some size: a whoop bounces off one that a 5" snaps, and snaps a stalk
+    TwigRun whoop = flyThroughTwigs(h, 3, 0.008f, true, {0}, true, 0, "betafpv-air65-ii");
+    TwigRun stalk = flyThroughTwigs(h, 3, 0.001f, true, {0}, true, 0, "betafpv-air65-ii");
+    printTwigRun("whoop", 3, 0.008f, whoop);
+    printTwigRun("whoop", 3, 0.001f, stalk);
+    CHECK(whoop.impacts > 0 && whoop.broke == 0 && whoop.slower > 1.5f, "a twig holds a whoop (%d broke, %.1f m/s lost)", whoop.broke,
+          whoop.slower);
+    CHECK(stalk.broke > 0 && stalk.passed > 0.5f, "a stalk doesn't (%d broke, %.1f m past)", stalk.broke, stalk.passed);
+
+    // no wall for anything else: over a deck of twigs the ground is the ground
+    fpv_material mat{0.2f, 0.6f, FPV_MATERIAL_BREAKABLE};
+    fpv_material_set(9, &mat);
+    CHECK(fpv_material_set_thickness(9, 0) == FPV_ERROR_INVALID_ARGUMENT, "no twig without a thickness");
+    World w = makeLevel(h, 100, 0);
+    float a[3], b[3], c[3], d[3];
+    h.pos(-5, 1, -5, a);
+    h.pos(5, 1, -5, b);
+    h.pos(5, 1, 5, c);
+    h.pos(-5, 1, 5, d);
+    w.quad(a, b, c, d);
+    std::vector<uint8_t> mats(w.idx.size() / 3, 0);
+    mats[2] = mats[3] = 9;
+    fpv_mesh m = w.mesh();
+    m.materials = mats.data();
+    CHECK(fpv_static_surfaces_load(&m, 1) == FPV_OK, "load");
+    Session s;
+    h.pos(0, 2, 0, a);
+    s.spawn(a, "freestyler-5");
+    s.run(0.02f);
+    CHECK(s.f.altitude > 1.8f, "twigs are no ground (altitude %.2f)", s.f.altitude);
+    s.run(2.0f);
+    CHECK(h.up(s.f.position) < 0.2f, "and it falls through them (%.2f m)", h.up(s.f.position));
+    // what a game takes away is gone, until it is put back
+    fpv_broken gone[64];
+    for (int round = 0; round < 3; round++) {
+        if (round == 1) {
+            h.pos(-5, 1, -5, b);
+            h.pos(5, 1, 5, c);
+            CHECK(fpv_breakable_remove(b, c, 0) == FPV_ERROR_INVALID_ARGUMENT, "no radius");
+            CHECK(fpv_breakable_remove(b, c, 3 * h.upm) == FPV_OK, "taken away");
+        }
+        if (round == 2) CHECK(fpv_breakable_restore() == FPV_OK, "put back");
+        s.destroy();
+        s.spawn(a, "freestyler-5");
+        while (fpv_breakable_take_broken(gone, 64)) {}
+        s.run(1.5f);
+        uint32_t n = fpv_breakable_take_broken(gone, 64);
+        CHECK(round == 1 ? n == 0 : n > 0, "round %d: %u broke", round, n);
+    }
+    s.destroy();
+    fpv_material def{0.2f, 0.55f, 0};
+    fpv_material_set(9, &def);
+    loadWorld(makeLevel(h, 100, 0));
+}
+
 void testMotorBurnout() {
     Host h(fpv_coords_preset(FPV_COORDS_Y_UP_RIGHT_HANDED, 1));
     // A ceiling made of a prop-killing material: the drone takes off, loses
@@ -7779,6 +8021,7 @@ int main(int argc, char **argv) {
         {"wall_crash", testWallCrash},
         {"thirty_mps_thin_wall", testThirtyMetersPerSecond},
         {"wall_crash_breaks_props", testWallCrashBreaksProps},
+        {"twigs", testTwigs},
         {"motor_burnout", testMotorBurnout},
         {"respawn_from_water", testRespawnFromWater},
         {"presets", testPresets},

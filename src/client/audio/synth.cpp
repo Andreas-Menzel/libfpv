@@ -20,6 +20,10 @@ constexpr float kBeaconHz = 1760;   // the ESCs' beacon tone through the motor w
 constexpr float kKnockHz = 140.0f;
 constexpr float kContactS = 0.0025f;
 constexpr float kKnockGain = 0.9f;
+// A twig's snap (D107): the level at full strength, and how its broken ends
+// ring: an 8 mm one about here, thinner ones higher
+constexpr float kSnapGain = 1.5f;
+constexpr float kSnapHz = 1500.0f;
 // 2 s of travel (690 m) at up to 192 kHz; farther away the drone is inaudible
 constexpr uint32_t kLineSize = 1u << 19;
 constexpr float kMaxDelay = 2.5f;  // s: 860 m of travel; 2^19 samples hold 2.73 s at 192 kHz
@@ -125,6 +129,32 @@ void AudioSynth::knock(float strength, float pitch, int motor) {
     k.rattle[1] = k.rattle[0] + 0.015f + 0.04f * r0;
 }
 
+void AudioSynth::snap(float strength, float thickness, int motor) {
+    if (!(strength > 0)) return;
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (m_pendingSnapCount >= kSnaps) return;
+    Snap &k = m_pendingSnaps[m_pendingSnapCount++];
+    k = Snap{};
+    k.on = true;
+    k.amp = std::clamp(strength, 0.0f, 1.0f);
+    k.motor = motor >= 0 && motor < 4 ? motor : -1;
+    float mm8 = std::clamp((std::isfinite(thickness) ? thickness : 0.008f) / 0.008f, 0.2f, 4.0f);
+    m_knockSeed = m_knockSeed * 1664525u + 1013904223u;
+    k.seed = m_knockSeed | 1u;
+    auto random = [&] {
+        k.seed = k.seed * 1664525u + 1013904223u;
+        return (float)(k.seed >> 8) / 16777216.0f;
+    };
+    k.pitch = std::pow(mm8, -0.5f) * (0.88f + 0.24f * random());
+    // the fibres go in steps: the first crack at once, the others while it
+    // bends over, longer for a thicker one
+    for (int i = 1; i < 4; i++) {
+        k.crack[i] = k.crack[i - 1] + (0.002f + 0.006f * random()) * std::sqrt(mm8);
+        k.crackAmp[i] = 0.25f + 0.55f * random();
+    }
+    k.ticks = 0.018f * std::sqrt(mm8);
+}
+
 void AudioSynth::setVolume(float motors, float beeps, float wind) {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_volume = std::clamp(motors, 0.0f, 2.0f);
@@ -177,6 +207,18 @@ uint32_t AudioSynth::read(float *out, uint32_t frames) {
             m_knocks[slot] = m_pending[i];
         }
         m_pendingCount = 0;
+        for (int i = 0; i < m_pendingSnapCount; i++) {
+            int slot = 0;  // a free voice, else the one longest at it
+            for (int v = 0; v < kSnaps; v++) {
+                if (!m_snaps[v].on) {
+                    slot = v;
+                    break;
+                }
+                if (m_snaps[v].age > m_snaps[slot].age) slot = v;
+            }
+            m_snaps[slot] = m_pendingSnaps[i];
+        }
+        m_pendingSnapCount = 0;
     }
     const double dt = 1.0 / rate;
     const float dtf = (float)dt;
@@ -481,6 +523,44 @@ uint32_t AudioSynth::read(float *out, uint32_t frames) {
             k.noiseHp += (k.noiseLp - k.noiseHp) * hpA;
             s += crunch * (k.noiseLp - k.noiseHp);
             s *= kKnockGain * k.amp;
+            left += s * 0.5f;
+            right += s * 0.5f;
+            k.age++;
+        }
+        // a twig's snap (D107): cracks of a millisecond, the two broken ends
+        // ringing behind the first, and for a prop its blades clipping it,
+        // a sharp tick per blade that dies away as the rest of it is gone
+        for (Snap &k : m_snaps) {
+            if (!k.on) continue;
+            float age = k.age * dtf;
+            if (age > 0.16f) {
+                k.on = false;
+                continue;
+            }
+            k.seed = k.seed * 1664525u + 1013904223u;
+            float n = (float)(int32_t)k.seed / 2147483648.0f;
+            float burst = 0;
+            for (int i = 0; i < 4; i++)
+                if (age >= k.crack[i]) burst += k.crackAmp[i] * std::exp(-(age - k.crack[i]) * k.pitch / 0.0013f);
+            if (k.motor >= 0) {
+                float hz = cur.blades * std::fabs(cur.rpm[k.motor]) / 60.0f;
+                if (hz > 15.0f) {
+                    advancePhase(k.tick, hz * dtf);
+                    burst += 0.9f * std::exp(-age / k.ticks) * std::exp(-k.tick * 9.0f);
+                }
+            }
+            k.lp += (n - k.lp) * std::min(1.0f, kTwoPiF * 6500.0f * k.pitch * dtf);
+            k.hp += (k.lp - k.hp) * std::min(1.0f, kTwoPiF * 1300.0f * k.pitch * dtf);
+            float s = burst * (k.lp - k.hp);
+            float attack = 1.0f - std::exp(-age / 0.0002f);
+            static constexpr float kEnds[2] = {1.0f, 1.73f}, kEndGain[2] = {0.32f, 0.2f};
+            for (int i = 0; i < 2; i++) {
+                float hz = kSnapHz * k.pitch * kEnds[i];
+                if (hz >= harmonicLimit) continue;
+                advancePhase(k.ring[i], hz * dtf);
+                s += kEndGain[i] * attack * std::exp(-age * k.pitch / 0.006f) * std::sin(kTwoPiF * k.ring[i]);
+            }
+            s *= kSnapGain * k.amp;
             left += s * 0.5f;
             right += s * 0.5f;
             k.age++;

@@ -23,6 +23,7 @@ struct ImpactEvent {
     uint8_t material = 0;
     uint32_t objectId = 0;
     int motorIndex = -1;
+    bool broke = false;  // a breakable thing that gave way (D107); not in recordings
 };
 
 struct MotorSnapshot {

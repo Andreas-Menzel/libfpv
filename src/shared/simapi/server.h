@@ -146,6 +146,8 @@ public:
     // client's process shares the client's copy and ignores these.
     virtual void worldSetMaterial(uint8_t id, const Material &m) = 0;
     virtual void worldLoadStatic(const std::vector<Triangle> &tris) = 0;
+    virtual void worldRemoveBreakable(Vec3 from, Vec3 to, float radius) = 0;
+    virtual void worldRestoreBreakable() = 0;
     virtual void worldCreateObject(uint32_t id, const std::vector<Triangle> &localTris, const RigidTransform &t,
                                    double simTime) = 0;
     // `lead`, `leadAlt`: how far past simTime the pose is for (CollisionWorld::moveObject)

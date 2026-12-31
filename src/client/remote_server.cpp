@@ -297,6 +297,10 @@ public:
     // --- the collision world: libfpv-server keeps its own copy ------------------------------
     void worldSetMaterial(uint8_t id, const Material &m) override { post(wire::kWorldSetMaterial, id, m); }
     void worldLoadStatic(const std::vector<Triangle> &tris) override { post(wire::kWorldLoadStatic, tris); }
+    void worldRemoveBreakable(Vec3 from, Vec3 to, float radius) override {
+        post(wire::kWorldRemoveBreakable, from, to, radius);
+    }
+    void worldRestoreBreakable() override { post(wire::kWorldRestoreBreakable); }
     void worldCreateObject(uint32_t id, const std::vector<Triangle> &localTris, const RigidTransform &t,
                            double simTime) override {
         post(wire::kWorldCreateObject, id, localTris, t, simTime);

@@ -885,6 +885,48 @@ FPV_API fpv_result fpv_material_set(uint8_t id, const fpv_material *m) {
     return FPV_OK;
 }
 
+FPV_API fpv_result fpv_material_set_thickness(uint8_t id, float thickness) {
+    REQUIRE_INIT();
+    if (!(thickness > 0) || !std::isfinite(thickness))
+        return setError(FPV_ERROR_INVALID_ARGUMENT, "thickness must be positive");
+    Material mat;
+    {
+        std::lock_guard<std::mutex> world(L.world.mutex());
+        mat = L.world.material(id);
+    }
+    mat.thickness = L.conv.lenToInternal(thickness);
+    L.world.setMaterial(id, mat);
+    L.server->worldSetMaterial(id, mat);
+    return FPV_OK;
+}
+
+FPV_API uint32_t fpv_breakable_take_broken(fpv_broken *out, uint32_t capacity) {
+    if (!lib().initialized || !out) return 0;
+    std::vector<fpv_broken> &broken = lib().broken;
+    uint32_t n = std::min<uint32_t>(capacity, (uint32_t)broken.size());
+    std::copy(broken.begin(), broken.begin() + n, out);
+    broken.erase(broken.begin(), broken.begin() + n);
+    return n;
+}
+
+FPV_API fpv_result fpv_breakable_remove(const float from[3], const float to[3], float radius) {
+    REQUIRE_INIT();
+    if (!from || !to || !(radius > 0) || !std::isfinite(radius))
+        return setError(FPV_ERROR_INVALID_ARGUMENT, "a line and a radius above 0");
+    Vec3 a = L.conv.posToInternal({from[0], from[1], from[2]}), b = L.conv.posToInternal({to[0], to[1], to[2]});
+    float r = L.conv.lenToInternal(radius);
+    L.world.removeBreakable(a, b, r);
+    L.server->worldRemoveBreakable(a, b, r);
+    return FPV_OK;
+}
+
+FPV_API fpv_result fpv_breakable_restore(void) {
+    REQUIRE_INIT();
+    L.world.restoreBreakable();
+    L.server->worldRestoreBreakable();
+    return FPV_OK;
+}
+
 FPV_API fpv_result fpv_static_surfaces_load(const fpv_mesh *meshes, uint32_t count) {
     REQUIRE_INIT();
     if (!meshes && count) return setError(FPV_ERROR_INVALID_ARGUMENT, "meshes is NULL");

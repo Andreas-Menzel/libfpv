@@ -1710,6 +1710,77 @@ Measured (`wall_crash_breaks_props`): a Freestyler 3 m before a wall, pushed
 at it with 15 m/s, hits at 12.3 m/s; the two front props end at 0.83, one
 rear prop at 0.13.
 
+### D107. Twigs give way (`FPV_MATERIAL_BREAKABLE`)
+
+A quad that flies through the outside of a tree clips twigs all the time:
+the blades cut them, a prop loses a chip, the motor dips, the quad jerks and
+goes on. In libfpv every collision triangle was a wall. A 5" at 10 m/s
+against an upright 6 mm stick lost 3.5 m/s and turned over (148°). The
+choice was a tree that is all trunk, or one whose twigs aren't there.
+
+Decision: a material flag for thin things, and a thickness per material
+(`fpv_material_set_thickness`, 8 mm when not given). Such triangles are no
+part of the contact solver, the prop strikes or any ray (links, sound,
+altitude, ground effect, cameras). `Flight::twigStrikes` tests them each
+step against the four prop discs and the frame's spheres, and settles a hit
+by its energy:
+
+- *The work to sever a twig* is `kTwigToughness` times its cross-section,
+  25 kJ/m². Nobody seems to have measured green twigs of 3 to 20 mm under a
+  plastic blade. Published specific cutting energies are 2 to 4 kJ/m² for
+  parsley stems, about 60 to 105 for 9 to 12 mm caragana (worked out from
+  its energy per cut) and up to 83 for miscanthus, all with steel blades
+  (mdpi.com/1999-4907/14/12/2379, mdpi.com/2077-0472/12/2/312,
+  core.ac.uk/download/427004172.pdf). 25 is an assumption inside that range.
+- *The rotor pays first*, out of ½Jω². What it lost in spin pushes on the
+  hub against the blade's way: the jerk. Betaflight sees the dip and
+  spins the motor up again. A twig that takes more than the rotor has stops
+  the prop, and the drone pays the rest.
+- *The blade wears by the work it did*: one durability of
+  `kPropWearEnergy` (0.5 J) is one prop. An assumption too, set so that a
+  5" takes 3 mm for next to nothing (0.03), 6 mm for a nick (0.13) and
+  10 mm for a third of its prop (0.36).
+- *The frame pays from its motion* at the point it hits with, as the
+  solver's effective mass has it.
+- *Small drones are held.* A twig breaks if the drone brings the work, by
+  its speed or by its weight over the 10 cm a twig bends (`kTwigBend`).
+  Otherwise the drone bounces off it (`meetTwig`): a 25 g whoop off an
+  8 mm twig at 3 m/s, which a 5" doesn't notice.
+
+A twig is a mesh of a few long triangles and is hit once, not once per
+triangle and step: for 0.15 s nothing within 10 cm of the place where one
+gave way counts (`m_snapped`). After that it stands again. Taking it out of
+the world is the game's part, as only the game can let it fall:
+`fpv_breakable_take_broken` says what broke and where,
+`fpv_breakable_remove` takes the triangles along a line away,
+`fpv_breakable_restore` puts them all back. Removed ones are marked, the
+tree of triangles stays as it is.
+
+Twig hits are impacts (`fpv_frame.impacts`) with the twig's material. The
+impact sound plays a snap for them instead of the knock
+(`AudioSynth::snap`): one or two cracks of the wood, brighter for a thinner
+one, its ends ringing for some 10 ms, and for a prop the ticks of the blades
+that go through. They harm no transmitter, set no debounce and don't touch
+the video picture.
+
+Found on the way: `closestPointOnTriangle` returned NaN or a point far off
+for slivers (a twig's side, 5 m by half a millimetre), for solid materials
+too. Its differences of dot products cancel out there. Edges now go by their
+own length, and a sliver by its edges.
+
+Measured (`twigs`, a Freestyler 5" in ANGLE at 2 m, the twig through the
+front right prop's outer half; "solid" is the same stick without the flag):
+
+| Twig, speed | solid | breakable |
+|---|---|---|
+| 3 mm, 10 m/s | -3.5 m/s, leans 151° | damage 0.03, rpm to 98 %, leans < 1° |
+| 6 mm, 5 m/s | -0.7 m/s, prop stops, 115° | damage 0.13, rpm to 92 %, < 1° |
+| 6 mm, 10 m/s | -3.5 m/s, 148° | damage 0.13, rpm to 92 %, 1° |
+| 6 mm, 15 m/s | -5.3 m/s, 177° | damage 0.13, rpm to 95 %, 1° |
+| 10 mm, 10 m/s | -3.3 m/s, 161° | damage 0.36, rpm to 75 %, 2° |
+| 10 mm, two / four in a row | | damage 0.71 / 1.00, prop broken |
+| 30 mm, 10 m/s | | prop stops, damage 0.77, -0.9 m/s, turns over |
+
 ### D104. The game's extra link loss (`fpv_drone_set_link_loss`)
 
 A game that wants the links to fade at the edge of its world (On Spot: past

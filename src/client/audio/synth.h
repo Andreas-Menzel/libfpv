@@ -81,6 +81,11 @@ public:
     // motor's rpm), -1 for the frame. Heard where the drone is, like the
     // motors, at the motors' volume.
     void knock(float strength, float pitch, int motor);
+    // A twig snapping against the drone (the impact sound's other voice,
+    // D107): `strength` 0..1, `thickness` in m (a thin one cracks brighter
+    // and shorter), `motor` 0..3 for the propeller that cuts it, whose
+    // blades are heard clipping it, -1 for the frame.
+    void snap(float strength, float thickness, int motor);
 
 private:
     float delayTap(double delaySamples) const;
@@ -101,6 +106,22 @@ private:
         float chopHz = 0, chop = 0;
         float thumpLp = 0, noiseLp = 0, noiseHp = 0;
     };
+    // a twig's snap: the crack of its fibres in a few steps, its broken ends
+    // ringing, and the blades ticking through it
+    struct Snap {
+        bool on = false;
+        float amp = 0, pitch = 1;
+        int motor = -1;
+        uint32_t age = 0, seed = 1;
+        float crack[4] = {0, 0, 0, 0}, crackAmp[4] = {1, 0, 0, 0};  // s after the hit, and how loud
+        float ring[2] = {0, 0};  // the ends' phases, in turns
+        float tick = 0, ticks = 0;  // the blades': phase in turns, and how long they go on (s)
+        float lp = 0, hp = 0;
+    };
+    static constexpr int kSnaps = 4;
+    Snap m_snaps[kSnaps];
+    Snap m_pendingSnaps[kSnaps];  // as m_pending
+    int m_pendingSnapCount = 0;
     static constexpr int kKnocks = 4;
     Knock m_knocks[kKnocks];
     Knock m_pending[kKnocks];  // knock() hands them over under m_mutex

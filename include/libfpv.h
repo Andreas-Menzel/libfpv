@@ -319,7 +319,16 @@ enum fpv_material_flags {
      * FPV_MATERIAL_TRANSPARENT_TO_SOUND; not with
      * FPV_MATERIAL_TRANSPARENT_TO_VIDEO, which lets the links pass for
      * nothing. */
-    FPV_MATERIAL_FOLIAGE = 1u << 17
+    FPV_MATERIAL_FOLIAGE = 1u << 17,
+    /* Thin things that break: twigs, dry stalks, thin canes. They stop
+     * nothing: a spinning prop cuts them for a little of its rpm and a chip
+     * off its blades, the frame snaps them, and the drone flies on, slower.
+     * How much it costs goes with their thickness
+     * (fpv_material_set_thickness, 8 mm when not given); one too thick for
+     * the prop's momentum stops it. No wall for the links, the sound, the
+     * ground effect and the cargo. Static surfaces and objects only: such a
+     * hit of the raycast callback is ignored. */
+    FPV_MATERIAL_BREAKABLE = 1u << 18
 };
 
 typedef struct fpv_material {
@@ -330,6 +339,32 @@ typedef struct fpv_material {
 
 /* 256 material slots. Slot 0 is the default for unspecified triangles. */
 FPV_API fpv_result fpv_material_set(uint8_t material_id, const fpv_material *material);
+/* How thick the things of a FPV_MATERIAL_BREAKABLE material are: a twig's
+ * diameter, host units. Call it after fpv_material_set, which puts it back
+ * to 8 mm. Give twigs of different thickness a material each. */
+FPV_API fpv_result fpv_material_set_thickness(uint8_t material_id, float thickness);
+
+/* A breakable thing that broke: where, for a game that lets the twig fall.
+ * libfpv itself only looks past the spot for a moment (0.15 s) and then has
+ * the twig again: take away what fell with fpv_breakable_remove. A drone too
+ * light to break one (a whoop on a finger-thick twig) bounces off, which
+ * fpv_frame.impacts reports as any hit, but nothing is listed here. */
+typedef struct fpv_broken {
+    float position[3];   /* host coords */
+    float speed;         /* of the drone there, host units / s */
+    uint8_t material;
+    uint32_t object_id;  /* 0 = static world */
+    int32_t motor_index; /* 0..3 = cut by that propeller, -1 = snapped by the frame */
+} fpv_broken;
+
+/* Copies what broke since the last call (at most `capacity`, the newest 64
+ * are kept) and returns how many. Filled by fpv_drone_tick, not in replays. */
+FPV_API uint32_t fpv_breakable_take_broken(fpv_broken *out, uint32_t capacity);
+/* Takes away the static breakable triangles whose centre is within `radius`
+ * of the line `from` - `to` (host coords and units), until
+ * fpv_breakable_restore or the next fpv_static_surfaces_load. */
+FPV_API fpv_result fpv_breakable_remove(const float from[3], const float to[3], float radius);
+FPV_API fpv_result fpv_breakable_restore(void);
 
 typedef struct fpv_mesh {
     const float *positions;      /* xyz per vertex, host units */
@@ -2026,7 +2061,8 @@ FPV_API void fpv_audio_set_wind_noise_volume(float volume);
 /* The impact sound, off by default: a short crash sound each time the drone
  * hits something (frame.impacts, from about 1 m/s, at most every 80 ms): a
  * thump of the quad's mass with the clatter of its frame and parts, and
- * the blades' chop for a prop strike, pitched by the quad's size,
+ * the blades' chop for a prop strike, pitched by the quad's size (a thin
+ * thing that breaks, FPV_MATERIAL_BREAKABLE, snaps under the blades instead),
  * heard where the drone is (onboard or from the pilot, with the motors and
  * at their volume), in replays too. For games with no fitting collision
  * sound of their own to play at the impact point; a game that plays its own

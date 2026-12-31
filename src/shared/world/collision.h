@@ -22,12 +22,14 @@ enum : uint32_t {
     kMatCarries = 1u << 3,  // a game's platform: grips what rests on it (D57)
     kMatTransparentToSound = 1u << 16,
     kMatFoliage = 1u << 17,  // leaves: the links pass and lose by the metre (D34)
+    kMatBreakable = 1u << 18,  // twigs: they give way (D107); no wall for anything but Flight::twigStrikes
 };
 
 struct Material {
     float restitution = 0.2f;
     float friction = 0.55f;  // a frame on concrete or asphalt; per surface in D43
     uint32_t flags = 0;
+    float thickness = 0.008f;  // m, of a breakable thing (kMatBreakable)
     // The friction the contacts use: a carrying surface grips whatever
     // pushes the drone along it (the deck's turn, the air), as a game's
     // platform carries its characters, so its friction is as good as
@@ -38,6 +40,7 @@ struct Material {
 struct Triangle {
     Vec3 a, b, c;
     uint8_t material = 0;
+    bool gone = false;  // a breakable one, taken away (CollisionWorld::removeBreakable)
 };
 
 // Bounding volume hierarchy over a triangle soup.
@@ -118,6 +121,10 @@ public:
     // --- writer side (API thread) -------------------------------------
     void setMaterial(uint8_t id, const Material &m);
     void loadStatic(std::vector<Triangle> tris);
+    // Breakable static triangles with their centre within `radius` of the
+    // line from - to are gone, until all are put back (D107). Returns how many.
+    uint32_t removeBreakable(Vec3 from, Vec3 to, float radius);
+    void restoreBreakable();
     // `id` 0 takes the next free id; a mirror (the simulation server's copy)
     // passes the id the client's world gave.
     uint32_t createObject(std::vector<Triangle> localTris, const RigidTransform &t, double simTime, uint32_t id = 0);
@@ -176,6 +183,16 @@ public:
     bool raycast(Vec3 origin, Vec3 dir, float maxDist, double simTime, float &outT, Vec3 &outNormal,
                  uint8_t &outMat, uint32_t &outObject, bool forVideo = false, uint32_t alsoSkip = 0) const;
     Material material(uint8_t id) const { return m_materials[id]; }
+    // The triangles of breakable materials that may touch the box lo..hi,
+    // where they are at simTime (D107). Nothing else sees them: the queries
+    // above leave them out. Valid while the mutex stays held.
+    struct BreakableTriangle {
+        Vec3 a, b, c;     // world
+        Vec3 surfaceVel;  // at its centre
+        uint8_t material = 0;
+        uint32_t objectId = 0;  // 0 = static
+    };
+    void gatherBreakable(Vec3 lo, Vec3 hi, double simTime, std::vector<BreakableTriangle> &out) const;
 
     // --- debug view (the overlay's collision view; mutex() held) ------
     struct DebugTriangle {
@@ -246,6 +263,8 @@ private:
 
     mutable std::mutex m_mutex;
     Material m_materials[256];
+    std::vector<Triangle *> m_gone;
+    bool m_anyBreakable = false;  // some material is: the worlds without twigs pay nothing
     std::shared_ptr<TriangleBVH> m_static;
     std::unordered_map<uint32_t, std::unique_ptr<Object>> m_objects;
     uint32_t m_nextId = 1;
@@ -268,6 +287,11 @@ public:
 
 // Closest point on triangle abc to p (Ericson, Real-Time Collision Detection).
 Vec3 closestPointOnTriangle(Vec3 p, Vec3 a, Vec3 b, Vec3 c);
+
+// Whether the triangle reaches into a disc (centre, unit axis, radius,
+// half its thickness), and where: the point of the part inside the disc's
+// thickness that is nearest to the axis.
+bool triangleInDisc(Vec3 a, Vec3 b, Vec3 c, Vec3 centre, Vec3 axis, float radius, float halfThickness, Vec3 &at);
 
 template <typename F>
 void TriangleBVH::queryAabb(Vec3 lo, Vec3 hi, F &&fn) const {

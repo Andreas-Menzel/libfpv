@@ -820,6 +820,14 @@ void SimServer::worldLoadStatic(const std::vector<Triangle> &tris) {
     if (!m_worldShared) m_world->loadStatic(tris);
 }
 
+void SimServer::worldRemoveBreakable(Vec3 from, Vec3 to, float radius) {
+    if (!m_worldShared) m_world->removeBreakable(from, to, radius);
+}
+
+void SimServer::worldRestoreBreakable() {
+    if (!m_worldShared) m_world->restoreBreakable();
+}
+
 void SimServer::worldCreateObject(uint32_t id, const std::vector<Triangle> &localTris, const RigidTransform &t,
                                   double simTime) {
     if (!m_worldShared) m_world->createObject(localTris, t, simTime, id);

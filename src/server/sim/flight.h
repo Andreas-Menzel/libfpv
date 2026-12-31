@@ -152,6 +152,15 @@ private:
     void resolveContacts(float dt);
     void propStrikes(float dt);
     void hardPropHit(const Contact &c, float approach, int motor);
+    // the breakable things (twigs) the props cut and the frame snaps (D107)
+    void twigStrikes(float dt);
+    bool twigStands(Vec3 at) const;
+    void snapTwig(Vec3 at);
+    bool meetTwig(Vec3 at, Vec3 normal, float depth, Vec3 surfaceVel, float work, float &impulse);
+    void cutTwig(int motor, Vec3 hub, const CollisionWorld::BreakableTriangle &t, Vec3 at);
+    float pushThroughTwig(Vec3 at, Vec3 surfaceVel, float energy);
+    void pushImpact(const ImpactEvent &e);
+    void reportTwig(Vec3 at, Vec3 velocity, float impulse, const CollisionWorld::BreakableTriangle &t, int motor, bool broke);
     void updateGroundEffect(float out[4]);
     void updateVideo(float dt);
     // the RC link around Betaflight's step (D36)
@@ -220,6 +229,15 @@ private:
     std::vector<Contact> m_contacts;
     std::vector<CollisionWorld::StaticCandidate> m_staticCandidates;  // resolveContacts' gather
     std::vector<CollisionWorld::ObjectCandidate> m_objectCandidates;  // and its moving objects
+    std::vector<CollisionWorld::BreakableTriangle> m_twigs;           // twigStrikes' gather
+    // where a twig just gave way: it is not there again for a moment
+    struct Snapped {
+        Vec3 at;
+        double until = -1;
+    };
+    std::array<Snapped, 32> m_snapped;
+    size_t m_nextSnapped = 0;
+    double m_lastTwig[5] = {-1, -1, -1, -1, -1};  // the last report: frame, motors 0..3
     bool m_profOn = false;
     StepProfile m_prof;
     std::vector<ImpactEvent> m_impacts;

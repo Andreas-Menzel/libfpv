@@ -321,6 +321,16 @@ bool dispatch(SimServer &server, LoopbackSocket &s, uint16_t op, const std::stri
         if (wire::unpack(r, id, m)) server.worldSetMaterial(id, m);
         return true;
     }
+    case wire::kWorldRemoveBreakable: {
+        Vec3 from, to;
+        float radius = 0;
+        if (wire::unpack(r, from, to, radius)) server.worldRemoveBreakable(from, to, radius);
+        return true;
+    }
+    case wire::kWorldRestoreBreakable: {
+        server.worldRestoreBreakable();
+        return true;
+    }
     case wire::kWorldLoadStatic: {
         std::vector<Triangle> tris;
         if (wire::unpack(r, tris)) server.worldLoadStatic(tris);

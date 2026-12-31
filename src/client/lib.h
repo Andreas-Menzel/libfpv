@@ -289,6 +289,8 @@ struct Lib {
         return g > 1e-6f ? gravity / -g : Vec3{0, 1, 0};
     }
     std::vector<ImpactEvent> impactScratch;
+    static constexpr size_t kMaxBroken = 64;
+    std::vector<fpv_broken> broken;  // since fpv_breakable_take_broken, the newest kMaxBroken
 
     // linked portals (fpv_portals_set), internal frame
     std::vector<PortalLink> portals;
@@ -521,7 +523,8 @@ Vec3 earPosition();
 void pilotFacing(Vec3 up, Vec3 &fwd, Vec3 &right);
 // The impact sound (fpv_audio_set_impact_sound, D59): a knock for the
 // strongest of this frame's impacts (internal m/s), at most every 80 ms
-// (api_present.cpp). `simTime` paces it.
+// (api_present.cpp), and a snap for every twig that broke (D107).
+// `simTime` paces it.
 void knockForImpacts(const fpv_impact *impacts, uint32_t count, double simTime);
 bool audioPulled();
 

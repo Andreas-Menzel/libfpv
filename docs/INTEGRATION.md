@@ -2782,6 +2782,21 @@ move (see "Moving surfaces").
   should be closed shapes: the metres are counted from where the ray
   enters to where it leaves.
 
+- **Let twigs break.** Give branches up to about 10 mm in radius
+  `FPV_MATERIAL_BREAKABLE` (with `FPV_MATERIAL_TRANSPARENT_TO_SOUND` or not:
+  they never stand in the way of the sound or the links) and tell their
+  thickness with `fpv_material_set_thickness`, one material per few
+  millimetres. Props cut them for a chip and a dip of the motor, the frame
+  snaps them, and a whoop bounces off one too thick for it. Thicker
+  branches stay as they are. Static surfaces and surface objects only.
+  - A twig that broke stands again after a moment unless you take it away.
+    After the tick, read `fpv_breakable_take_broken`, hide the twig in the
+    game's tree, let a piece fall, and call `fpv_breakable_remove` along it.
+    `fpv_breakable_restore` puts all of them back, for a reset.
+  - The hits are in `fpv_frame.impacts` too, with the twig's material. Don't
+    play the game's crash sound for them. libfpv's own impact sound has a
+    snap for them.
+
 ### Moving surfaces: cars, lifts, platforms
 
 A quad can sit on a surface object while it moves (a car roof, a lift, a
@@ -3614,7 +3629,7 @@ scrapes don't play a sound on every contact frame).
   chopping the surface while the motor stalls. It is pitched by the quad's
   size (a whoop's is about twice as high as a 5"'s). It is heard where the drone is, through the same
   onboard and from-the-pilot hearing as the motors and at their volume, and
-  in replays. Don't turn it on and play a game sound too: one per hit.
+  in replays. Things that break (`FPV_MATERIAL_BREAKABLE`) snap instead. Don't turn it on and play a game sound too: one per hit.
 - Play them through the game's sound system, so they follow its volume and
   positioning: the menu sounds for actions, and the game's collision sound
   at the impact point (with the surface that was hit, if the engine picks the

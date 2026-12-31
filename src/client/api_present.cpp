@@ -215,6 +215,19 @@ void knockForImpacts(const fpv_impact *impacts, uint32_t count, double simTime) 
     int motor = -1;
     for (uint32_t i = 0; i < count; i++) {
         float v = L.conv.lenToInternal(impacts[i].speed);
+        Material mat;
+        {
+            std::lock_guard<std::mutex> world(L.world.mutex());
+            mat = L.world.material(impacts[i].material);
+        }
+        if (mat.flags & kMatBreakable) {
+            // a twig: as loud as it is thick (8 mm: 0.6), whatever the
+            // drone's speed when a blade cuts it; the frame needs some
+            float loud = 0.6f * std::sqrt(mat.thickness / 0.008f);
+            if (impacts[i].motor_index < 0) loud *= std::clamp(v / 6.0f, 0.0f, 1.0f);
+            audioSynth().snap(std::clamp(loud, 0.0f, 1.0f), mat.thickness, impacts[i].motor_index);
+            continue;
+        }
         if (v > speed) {
             speed = v;
             motor = impacts[i].motor_index >= 0 ? impacts[i].motor_index : -1;

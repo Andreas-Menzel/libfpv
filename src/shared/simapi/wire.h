@@ -76,6 +76,8 @@ enum Op : uint16_t {
     // the collision world
     kWorldSetMaterial,
     kWorldLoadStatic,
+    kWorldRemoveBreakable,
+    kWorldRestoreBreakable,
     kWorldCreateObject,
     kWorldMoveObject,
     kWorldDeleteObject,

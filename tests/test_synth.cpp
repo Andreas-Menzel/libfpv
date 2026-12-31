@@ -220,6 +220,26 @@ static void testWindNoise() {
     CHECK(bright > dull * 1.5, "the mic's cutoff shapes it (%.3f vs %.3f)", bright, dull);
 }
 
+static void writeWav(const char *path, const std::vector<float> &all, uint32_t rate) {
+    FILE *f = std::fopen(path, "wb");
+    if (!f) return;
+    uint32_t n = (uint32_t)all.size(), bytes = n * 2;
+    auto u32 = [&](uint32_t v) { std::fwrite(&v, 4, 1, f); };
+    auto u16 = [&](uint16_t v) { std::fwrite(&v, 2, 1, f); };
+    std::fwrite("RIFF", 1, 4, f);
+    u32(36 + bytes);
+    std::fwrite("WAVEfmt ", 1, 8, f);
+    u32(16), u16(1), u16(2), u32(rate), u32(rate * 4), u16(4), u16(16);
+    std::fwrite("data", 1, 4, f);
+    u32(bytes);
+    for (float x : all) {
+        int16_t v = (int16_t)std::lround(std::fmax(-1.0f, std::fmin(1.0f, x)) * 32767);
+        std::fwrite(&v, 2, 1, f);
+    }
+    std::fclose(f);
+    std::printf("wrote %s\n", path);
+}
+
 // The impact sound (D59): a knock is heard, dies away within a quarter of a
 // second, stays within full scale even when four come at once, a harder
 // knock is louder, and a whoop's is higher than a 5"'s. LIBFPV_KNOCK_WAV=path
@@ -291,23 +311,77 @@ static void testKnock() {
             }
         render(0.6f, 1.0f, true, 1, one);
         all.insert(all.end(), one.begin(), one.end());
-        if (FILE *f = std::fopen(path, "wb")) {
-            uint32_t n = (uint32_t)all.size(), bytes = n * 2;
-            auto u32 = [&](uint32_t v) { std::fwrite(&v, 4, 1, f); };
-            auto u16 = [&](uint16_t v) { std::fwrite(&v, 2, 1, f); };
-            std::fwrite("RIFF", 1, 4, f);
-            u32(36 + bytes);
-            std::fwrite("WAVEfmt ", 1, 8, f);
-            u32(16), u16(1), u16(2), u32(rate), u32(rate * 4), u16(4), u16(16);
-            std::fwrite("data", 1, 4, f);
-            u32(bytes);
-            for (float x : all) {
-                int16_t v = (int16_t)std::lround(std::fmax(-1.0f, std::fmin(1.0f, x)) * 32767);
-                std::fwrite(&v, 2, 1, f);
-            }
-            std::fclose(f);
-            std::printf("knock: wrote %s\n", path);
+        writeWav(path, all, rate);
+    }
+}
+
+// A twig's snap (D107): heard at once, gone within 0.16 s, brighter than a
+// knock and brighter still for a thin twig, within full scale when four come
+// together. LIBFPV_SNAP_WAV=path writes twigs of 3, 6, 10 and 15 mm, each cut
+// by a blade and then broken by the frame.
+static void testSnap() {
+    const uint32_t rate = 48000, block = 480;
+    auto render = [&](float thickness, bool prop, int count, bool knock) {
+        AudioSynth synth;
+        synth.configure(rate, 2);
+        synth.setVolume(1.0f, 1.0f, 1.0f);
+        AudioParams p;
+        p.hearing.gain = 1;
+        p.rpm[0] = prop ? 15000.0f : 0.0f;
+        p.load[0] = 0;
+        p.maxRpm = 1e7f;  // the motor itself silent: only the blades' ticks
+        synth.setParams(p);
+        std::vector<float> buf(block * 2), out;
+        for (int b = 0; b < 10; b++) synth.read(buf.data(), block);
+        for (int i = 0; i < count; i++) {
+            if (knock) synth.knock(0.6f, 1.0f, -1);
+            else synth.snap(0.6f * std::sqrt(thickness / 0.008f), thickness, prop ? 0 : -1);
         }
+        for (int b = 0; b < 30; b++) {  // 0.3 s
+            synth.read(buf.data(), block);
+            out.insert(out.end(), buf.begin(), buf.end());
+        }
+        return out;
+    };
+    auto rmsIn = [&](const std::vector<float> &v, double t0, double t1) {
+        size_t a = (size_t)(t0 * rate) * 2, b = std::min(v.size(), (size_t)(t1 * rate) * 2);
+        double e = 0;
+        for (size_t i = a; i < b; i++) e += (double)v[i] * v[i];
+        return std::sqrt(e / std::max<size_t>(1, b - a));
+    };
+    // how much of it is change from sample to sample: 0 dull .. 2 bright
+    auto bright = [&](const std::vector<float> &v) {
+        double d = 0, e = 0;
+        for (size_t i = 2; i < (size_t)(0.03 * rate) * 2; i += 2) {
+            d += ((double)v[i] - v[i - 2]) * ((double)v[i] - v[i - 2]);
+            e += (double)v[i] * v[i];
+        }
+        return std::sqrt(d / std::max(1e-12, e));
+    };
+    std::vector<float> twig = render(0.006f, true, 1, false), thin = render(0.003f, false, 1, false),
+                       thick = render(0.015f, false, 1, false), frame = render(0.006f, false, 1, false),
+                       four = render(0.015f, true, 4, false), knock = render(0, false, 1, true);
+    float top = 0;
+    for (float x : four) top = std::fmax(top, std::fabs(x));
+    std::printf("snap: rms %.3f in the first 30 ms, %.1e after 200 ms; brightness thin %.2f, thick %.2f, a knock %.2f; "
+                "blades add %.0f %%; peak of four %.2f\n",
+                rmsIn(twig, 0, 0.03), rmsIn(twig, 0.2, 0.3), bright(thin), bright(thick), bright(knock),
+                100 * (rmsIn(twig, 0, 0.05) / rmsIn(frame, 0, 0.05) - 1), top);
+    CHECK(rmsIn(twig, 0, 0.03) > 0.02, "a twig is heard (rms %.3f)", rmsIn(twig, 0, 0.03));
+    CHECK(rmsIn(twig, 0.2, 0.3) < 1e-4, "and gone soon (rms %.1e)", rmsIn(twig, 0.2, 0.3));
+    CHECK(rmsIn(twig, 0, 0.05) > rmsIn(frame, 0, 0.05), "the blades clipping it are heard");
+    CHECK(bright(thin) > bright(thick) && bright(thick) > bright(knock), "a snap is brighter than a knock, a thin twig's most");
+    CHECK(rmsIn(thick, 0, 0.05) > rmsIn(thin, 0, 0.05), "a thicker twig is louder");
+    CHECK(top <= 1.0f, "four at once stay within full scale (%.2f)", top);
+    if (const char *path = std::getenv("LIBFPV_SNAP_WAV")) {
+        std::vector<float> all;
+        for (float d : {0.003f, 0.006f, 0.010f, 0.015f})
+            for (bool prop : {true, false}) {
+                std::vector<float> one = render(d, prop, 1, false);
+                all.insert(all.end(), one.begin(), one.end());
+                all.insert(all.end(), rate, 0.0f);
+            }
+        writeWav(path, all, rate);
     }
 }
 
@@ -492,6 +566,7 @@ static void testFarEcho() {
 
 int main() {
     testKnock();
+    testSnap();
     testMeasuredSound();
     testEars();
     testFarEcho();

@@ -940,6 +940,17 @@ extern "C" FPV_API fpv_result fpv_drone_tick(fpv_drone *d, float frameDt, fpv_fr
     L.impactScratch.clear();
     L.server->takeImpacts(L.impactScratch);
     for (const ImpactEvent &e : L.impactScratch) {
+        if (!e.broke) continue;
+        if (L.broken.size() >= Lib::kMaxBroken) L.broken.erase(L.broken.begin());
+        fpv_broken b{};
+        put3(b.position, cv.posToHost(e.point));
+        b.speed = cv.lenToHost(e.speed);
+        b.material = e.material;
+        b.object_id = e.objectId;
+        b.motor_index = e.motorIndex;
+        L.broken.push_back(b);
+    }
+    for (const ImpactEvent &e : L.impactScratch) {
         if (f.impact_count >= FPV_MAX_IMPACTS) break;
         fpv_impact &o = f.impacts[f.impact_count++];
         put3(o.position, cv.posToHost(e.point));
@@ -969,7 +980,10 @@ extern "C" FPV_API fpv_result fpv_drone_tick(fpv_drone *d, float frameDt, fpv_fr
             vin.motorHz[i] = cur.motors[i].rpm / 60.0f * 7.0f;  // 14 poles, 7 pole pairs
         }
         vin.throttle = throttle;
-        for (const ImpactEvent &e : L.impactScratch) vin.impact = std::max(vin.impact, std::clamp((e.speed - 2.0f) / 8.0f, 0.0f, 1.0f));
+        for (const ImpactEvent &e : L.impactScratch) {
+            if (e.broke) continue;  // the picture stands a twig
+            vin.impact = std::max(vin.impact, std::clamp((e.speed - 2.0f) / 8.0f, 0.0f, 1.0f));
+        }
         L.videoFeed.update(frameDt, videoSpec(p), vin, f.video_feed);
 
         // The overlay's lost signal hint: Betaflight in failsafe because the

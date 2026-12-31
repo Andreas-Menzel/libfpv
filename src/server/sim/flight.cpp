@@ -28,6 +28,24 @@ constexpr float kContactSlop = 0.0005f;  // m of penetration left, so resting co
 // (time constant, s), and below this rpm it is stalled for its ESC.
 constexpr float kPropStrikeStopTime = 0.004f;
 constexpr float kPropStrikeStalledRpm = 300.0f;
+// Twigs (FPV_MATERIAL_BREAKABLE, D107). The work to sever green wood per area
+// of its cross-section, J/m^2, by a blade or by bending it until it snaps.
+// Published values for cutting stalks and thin branches run from about 2 to
+// 100 kJ/m^2; none is for a plastic blade at 100 m/s.
+constexpr float kTwigToughness = 25e3f;
+// The work of cutting that wears a prop out, J per unit of its durability
+// (11 for a 5" polycarbonate prop: 5.5 J, about eleven 5 mm twigs or three
+// 10 mm ones). An assumption: nobody seems to have measured it.
+constexpr float kPropWearEnergy = 0.5f;
+// A twig that gave way at a point is out of the way this far around it, for
+// this long: one twig is one cut, also for a tilted disc that slides along
+// it, and the whole drone gets past at 3 m/s; hovering in a twig goes on
+// clipping it.
+constexpr float kSnappedRadius = 0.1f;
+constexpr double kSnappedTime = 0.15;
+constexpr float kTwigBend = 0.1f;    // m a twig bends before it breaks: work over this is the load it carries
+constexpr float kTwigBounce = 0.3f;  // what a twig that holds gives back of the speed it met
+constexpr float kTwigReportSpeed = 1.0f;  // m/s, the frame brushing a twig slower than this is no impact
 constexpr float kMaxSpeed = 120.0f;          // m/s, sanity clamp
 constexpr float kWinchSpeed = 0.5f;          // m/s, the cargo line reeled in or out
 constexpr float kCargoDragCoef = 1.0f;       // the hanging cargo's drag coefficient (on pi r^2)
@@ -640,7 +658,6 @@ void Flight::recordImpact(const Contact &c, float speed, float impulse, int moto
     // a hard hit damages the VTX for good (with damage on); the jolt every
     // hit gives the picture is the feed's (VideoFeed), damage or not
     if (motor != kCargoMotorIndex && speed > kVtxHitSpeed) damageVtx((speed - kVtxHitSpeed) / kVtxHitScale);
-    if (m_impacts.size() >= 64) m_impacts.erase(m_impacts.begin());
     ImpactEvent e;
     e.point = c.point;
     e.normal = c.normal;
@@ -649,6 +666,11 @@ void Flight::recordImpact(const Contact &c, float speed, float impulse, int moto
     e.material = c.material;
     e.objectId = c.objectId;
     e.motorIndex = motor;
+    pushImpact(e);
+}
+
+void Flight::pushImpact(const ImpactEvent &e) {
+    if (m_impacts.size() >= 64) m_impacts.erase(m_impacts.begin());
     m_impacts.push_back(e);
 }
 
@@ -871,6 +893,197 @@ void Flight::propStrikes(float dt) {
             break;
         }
     }
+}
+
+// Twigs give way (D107). They are no part of the contact solver, the prop
+// strikes or any ray; here the prop discs cut them and the frame snaps them,
+// each at the price of the work it takes: thickness and toughness set it,
+// the rotor's or the drone's momentum pays it.
+void Flight::twigStrikes(float dt) {
+    if (m_warhead.detonated()) return;
+    Mat3 rot = toMat3(m_rot);
+    const float reach = length(m_vel) * dt;  // since the last step
+    const float pr = m_preset.collision.propRadius;
+    Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
+    auto around = [&](Vec3 p, float r) {
+        lo = {std::min(lo.x, p.x - r), std::min(lo.y, p.y - r), std::min(lo.z, p.z - r)};
+        hi = {std::max(hi.x, p.x + r), std::max(hi.y, p.y + r), std::max(hi.z, p.z + r)};
+    };
+    Vec3 hubs[4];
+    for (int i = 0; i < 4; i++) {
+        const Vec3 &lp = m_preset.physics.quadMotorPos[i];
+        hubs[i] = m_pos + rot * Vec3{lp.x, lp.y, lp.z};
+        around(hubs[i], pr + kPropDiscHalfThickness + reach);
+    }
+    for (const Sphere &s : m_shape)
+        if (!s.fine) around(m_pos + rot * s.local, s.radius + reach);
+    m_world->gatherBreakable(lo, hi, m_simTime, m_twigs);
+    if (m_twigs.empty()) return;
+
+    const Vec3 axis = rot.col(1);
+    auto strikeProps = [&] {
+        for (int i = 0; i < 4; i++) {
+            if (m_propDamage[i] >= 1.0f) continue;  // nothing left to cut with
+            for (const auto &t : m_twigs) {
+                Vec3 at;
+                // as thick as the disc's way through the air in this step
+                float half = kPropDiscHalfThickness + 0.5f * std::fabs(dot(m_vel - t.surfaceVel, axis)) * dt;
+                if (triangleInDisc(t.a, t.b, t.c, hubs[i], axis, pr, half, at) && twigStands(at)) cutTwig(i, hubs[i], t, at);
+            }
+        }
+    };
+    auto strikeFrame = [&] {
+        for (const Sphere &s : m_shape) {
+            if (s.fine) continue;  // the prop tips and duct rims: parts of what is tested whole
+            Vec3 centre = m_pos + rot * s.local;
+            float r = s.radius + 0.5f * reach;
+            for (const auto &t : m_twigs) {
+                Vec3 at = closestPointOnTriangle(centre, t.a, t.b, t.c);
+                Vec3 away = centre - at;
+                float dist = length(away);
+                if (dist >= r || !twigStands(at)) continue;
+                float d = m_world->material(t.material).thickness;
+                Vec3 v = m_vel + cross(m_angVel, at - m_pos) - t.surfaceVel;
+                Vec3 normal = dist > 1e-5f ? away / dist : axis;
+                float impulse = 0;
+                bool broke = meetTwig(at, normal, s.radius - dist, t.surfaceVel, kTwigToughness * 0.7853982f * d * d, impulse);
+                if (length(v) >= kTwigReportSpeed || broke) reportTwig(at, v, impulse, t, -1, broke);
+            }
+        }
+    };
+    // a duct meets the twig before its prop does, an open prop before its motor
+    if (m_preset.physics.ductThrustGain > 0) {
+        strikeFrame();
+        strikeProps();
+    } else {
+        strikeProps();
+        strikeFrame();
+    }
+}
+
+// Whether a twig stands at `at`: not where one just gave way.
+bool Flight::twigStands(Vec3 at) const {
+    if (!m_portals.empty() && portalHoleAt(m_portals, at) >= 0) return false;
+    for (const Snapped &s : m_snapped)
+        if (m_simTime < s.until && length2(at - s.at) < kSnappedRadius * kSnappedRadius) return false;
+    return true;
+}
+
+void Flight::snapTwig(Vec3 at) {
+    m_snapped[m_nextSnapped] = {at, m_simTime + kSnappedTime};
+    m_nextSnapped = (m_nextSnapped + 1) % m_snapped.size();
+}
+
+void Flight::reportTwig(Vec3 at, Vec3 velocity, float impulse, const CollisionWorld::BreakableTriangle &t, int motor,
+                        bool broke) {
+    // one that holds is met again in every step
+    double &last = m_lastTwig[motor + 1];
+    if (!broke && m_simTime - last < 0.05) return;
+    last = m_simTime;
+    float speed = length(velocity);
+    ImpactEvent e;
+    e.point = at;
+    e.normal = speed > 0.1f ? velocity * (-1.0f / speed) : toMat3(m_rot).col(1);
+    e.speed = speed;
+    e.impulse = impulse;
+    e.material = t.material;
+    e.objectId = t.objectId;
+    e.motorIndex = motor;
+    e.broke = broke;
+    pushImpact(e);
+}
+
+// A blade meets a twig. The rotor pays for the cut out of its own energy, so
+// a thin twig costs a few percent of its rpm, and one too thick for it stops
+// the prop as a wall does (and then stands in the drone's way). The blade
+// wears by the same work, and the frame takes the blow at the hub.
+void Flight::cutTwig(int motor, Vec3 hub, const CollisionWorld::BreakableTriangle &t, Vec3 at) {
+    SimITL::MotorState &ms = SimITL::Sim::getInstance().mSimState.motorsState[motor];
+    const float inertia = std::max(m_preset.physics.propInertia, 1e-9f);
+    const float d = m_world->material(t.material).thickness;
+    const float work = kTwigToughness * 0.7853982f * d * d;
+    constexpr float kRadPerRpm = 0.10471976f;
+    const float omega = std::fabs(ms.rpm) * kRadPerRpm;
+    const float energy = 0.5f * inertia * omega * omega;
+    const float spent = std::min(work, energy);
+    const float after = std::sqrt(std::max(0.0f, omega * omega - 2.0f * spent / inertia));
+    const Vec3 v = m_vel + cross(m_angVel, at - m_pos) - t.surfaceVel;
+
+    ms.rpm = std::copysign(after / kRadPerRpm, ms.rpm);
+    if (std::fabs(ms.rpm) < kPropStrikeStalledRpm) {
+        ms.rpm = 0.0f;
+        ms.escStartTime = 0.0f;
+    }
+    if (canDamage())
+        m_propDamage[motor] = std::min(
+            1.0f, m_propDamage[motor] + spent / (kPropWearEnergy * std::max(1.0f, m_preset.collision.propDurability)));
+
+    // the twig holds the blade back at its radius: the rotor's lost spin, as
+    // a push on the hub against the blade's way
+    Vec3 axis = toMat3(m_rot).col(1), arm = at - hub;
+    float radius = length(arm), dir = m_preset.physics.quadMotorDir[motor] * (m_input.motorsReversed ? -1.0f : 1.0f);
+    float push = 0;
+    if (radius > 1e-4f) {
+        push = inertia * (omega - after) / std::max(radius, 0.3f * m_preset.collision.propRadius);
+        Vec3 j = cross(axis, arm / radius) * (-dir * push);
+        m_vel += j / m_mass;
+        m_angVel += worldInvInertia() * cross(hub - m_pos, j);
+    }
+    // cut through, or left to the drone's own weight and speed
+    bool broke = spent >= work;
+    if (broke) {
+        snapTwig(at);
+    } else {
+        float more = 0;
+        Vec3 normal = radius > 1e-4f ? arm * (-1.0f / radius) : axis;
+        broke = meetTwig(at, normal, 0, t.surfaceVel, work - spent, more);
+        push += more;
+    }
+
+    if (broke || spent > 0.1f * work || length(v) >= kTwigReportSpeed) reportTwig(at, v, push, t, motor, broke);
+}
+
+// The frame against a twig, which breaks if the drone brings the work for it:
+// by its speed, or by its weight, which bends one over by kTwigBend. A drone
+// too light for it (a whoop on a finger-thick one) bounces off or rests on
+// it. `normal` points from the twig to the drone. True: it broke.
+bool Flight::meetTwig(Vec3 at, Vec3 normal, float depth, Vec3 surfaceVel, float work, float &impulse) {
+    Vec3 r = at - m_pos;
+    Mat3 invI = worldInvInertia();
+    float approach = -dot(m_vel + cross(m_angVel, r) - surfaceVel, normal);
+    float invMass = 1.0f / m_mass + dot(normal, cross(invI * cross(r, normal), r));
+    float brings = approach > 0 ? 0.5f * approach * approach / invMass : 0.0f;
+    if (std::max(brings, m_mass * length(m_gravity) * kTwigBend) >= work) {
+        impulse = pushThroughTwig(at, surfaceVel, work);
+        snapTwig(at);
+        return true;
+    }
+    impulse = 0;
+    if (approach > 0) {
+        impulse = approach * (approach > kRestingSpeed ? 1.0f + kTwigBounce : 1.0f) / invMass;
+        m_vel += normal * (impulse / m_mass);
+        m_angVel += invI * cross(r, normal * impulse);
+    }
+    // out of it as fast as it springs back
+    if (depth > kContactSlop) movePos(normal * std::min(depth - kContactSlop, 0.001f));
+    return false;
+}
+
+// The drone pushes a twig over until it snaps: that work comes out of its
+// motion at the point, down to a stop there. Returns the impulse, N*s.
+float Flight::pushThroughTwig(Vec3 at, Vec3 surfaceVel, float energy) {
+    Vec3 r = at - m_pos;
+    Vec3 v = m_vel + cross(m_angVel, r) - surfaceVel;
+    float speed = length(v);
+    if (speed < 1e-3f) return 0;
+    Vec3 n = v / speed;
+    Mat3 invI = worldInvInertia();
+    float invMass = 1.0f / m_mass + dot(n, cross(invI * cross(r, n), r));  // of the drone, felt at that point
+    float left = std::sqrt(std::max(0.0f, speed * speed - 2.0f * energy * invMass));
+    float j = (speed - left) / invMass;
+    m_vel -= n * (j / m_mass);
+    m_angVel -= invI * cross(r, n * j);
+    return j;
 }
 
 void Flight::updateGroundEffect(float out[4]) {
@@ -1333,6 +1546,7 @@ void Flight::step(float dt, const float channels[kChannelCount], bool radioLost)
         }
         mark(m_prof.contactsUs);
         propStrikes(dt);
+        twigStrikes(dt);
         mark(m_prof.propUs);
         if (hanging()) stepCargo(dt);
     }
